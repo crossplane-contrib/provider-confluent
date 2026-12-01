@@ -11,6 +11,8 @@ import (
 	ujconfig "github.com/crossplane/upjet/pkg/config"
 
 	confluentapikey "github.com/crossplane-contrib/provider-confluent/config/confluent_api_key"
+	confluentcertificateauthority "github.com/crossplane-contrib/provider-confluent/config/confluent_certificate_authority"
+	confluentcertificatepool "github.com/crossplane-contrib/provider-confluent/config/confluent_certificate_pool"
 	confluentenvironment "github.com/crossplane-contrib/provider-confluent/config/confluent_environment"
 	confluentidentitypool "github.com/crossplane-contrib/provider-confluent/config/confluent_identity_pool"
 	confluentidentityprovider "github.com/crossplane-contrib/provider-confluent/config/confluent_identity_provider"
@@ -55,6 +57,8 @@ func GetProvider() *ujconfig.Provider {
 		confluentidentitypool.Configure,
 		confluentidentityprovider.Configure,
 		confluentrolebinding.Configure,
+		confluentcertificateauthority.Configure,
+		confluentcertificatepool.Configure,
 	} {
 		configure(pc)
 	}
