@@ -1,0 +1,16 @@
+apiVersion: confluent.m.crossplane.io/v1alpha1
+kind: CertificateAuthority
+metadata:
+  name: provider-confluent-test-certificate-authority
+  namespace: team-a
+spec:
+  providerConfigRef:
+    kind: ProviderConfig
+    name: team-a
+  forProvider:
+    displayName: provider-confluent-test-certificate-authority-ns
+    description: Test Certificate Authority for provider-confluent
+    certificateChainFilename: ca.pem
+    certificateChainSecretRef:
+      name: confluent-certificate-authority
+      key: ca.pem

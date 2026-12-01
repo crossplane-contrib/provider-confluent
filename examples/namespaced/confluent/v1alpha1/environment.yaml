@@ -1,0 +1,13 @@
+apiVersion: confluent.m.crossplane.io/v1alpha1
+kind: Environment
+metadata:
+  name: provider-confluent-test-environment
+  namespace: team-a
+spec:
+  providerConfigRef:
+    kind: ProviderConfig
+    name: team-a
+  forProvider:
+    displayName: provider-confluent-test-environment-ns
+    streamGovernance:
+      - package: ESSENTIALS

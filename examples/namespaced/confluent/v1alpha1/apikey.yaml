@@ -1,0 +1,25 @@
+apiVersion: confluent.m.crossplane.io/v1alpha1
+kind: APIKey
+metadata:
+  name: confluent-cloud-test-apikey
+  namespace: team-a
+spec:
+  providerConfigRef:
+    kind: ProviderConfig
+    name: team-a
+  forProvider:
+    displayName: confluent-cloud-test-apikey-ns
+    managedResource:
+      - apiVersion: cmk/v2
+        environment:
+          - id: ${data.confluent_environment_id}
+        id: ${data.confluent_kafka_cluster_id}
+        kind: Cluster
+    owner:
+      - apiVersion: iam/v2
+        id: ${data.confluent_service_account_id}
+        kind: ServiceAccount
+  # The connection Secret is written to the namespace of the APIKey and holds
+  # api_key_id and api_key_secret.
+  writeConnectionSecretToRef:
+    name: confluent-cloud-test-apikey

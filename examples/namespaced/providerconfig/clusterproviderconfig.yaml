@@ -1,0 +1,28 @@
+# ClusterProviderConfig: set up once by a cluster admin and usable by
+# namespaced managed resources (confluent.m.crossplane.io) in every
+# namespace. Namespaced resources use the ClusterProviderConfig "default"
+# when they do not set spec.providerConfigRef.
+apiVersion: confluent.m.crossplane.io/v1beta1
+kind: ClusterProviderConfig
+metadata:
+  name: default
+spec:
+  credentials:
+    source: Secret
+    secretRef:
+      name: confluent-provider-config
+      namespace: crossplane-system
+      key: credentials
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: confluent-provider-config
+  namespace: crossplane-system
+type: Opaque
+stringData:
+  credentials: |
+    {
+      "cloud_api_key": "<cloud_api_key>",
+      "cloud_api_secret": "<cloud_api_secret>"
+    }

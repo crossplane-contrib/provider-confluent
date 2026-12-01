@@ -1,0 +1,17 @@
+apiVersion: confluent.m.crossplane.io/v1alpha1
+kind: CertificatePool
+metadata:
+  name: provider-confluent-test-certificate-pool
+  namespace: team-a
+spec:
+  providerConfigRef:
+    kind: ProviderConfig
+    name: team-a
+  forProvider:
+    displayName: provider-confluent-test-certificate-pool-ns
+    description: Test Certificate Pool for provider-confluent
+    externalIdentifier: CN
+    filter: CN == "provider-confluent-test"
+    certificateAuthority:
+      - idRef:
+          name: provider-confluent-test-certificate-authority

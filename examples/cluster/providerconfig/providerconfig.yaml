@@ -1,0 +1,42 @@
+# Cluster-scoped ProviderConfig for the cluster-scoped API group
+# confluent.crossplane.io (the API of provider-confluent v1).
+apiVersion: confluent.crossplane.io/v1beta1
+kind: ProviderConfig
+metadata:
+  name: default
+spec:
+  credentials:
+    source: Secret
+    secretRef:
+      name: confluent-provider-config
+      namespace: crossplane-system
+      key: credentials
+---
+# cloud_api_key/cloud_api_secret: a Confluent Cloud API key (Cloud resource
+# management). The kafka_* keys are optional: set all three to manage topics
+# and ACLs of one Kafka cluster without credentials on each resource.
+# The schema_registry_* keys are optional too: set all four to manage the
+# schemas of one Schema Registry without schemaRegistryCluster, restEndpoint
+# and credentials on each Schema.
+# kafka_rest_endpoint and schema_registry_rest_endpoint must be https URLs on
+# confluent.cloud or confluentgov.com unless the provider allows more with
+# --allowed-endpoint-domains.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: confluent-provider-config
+  namespace: crossplane-system
+type: Opaque
+stringData:
+  credentials: |
+    {
+      "cloud_api_key": "<cloud_api_key>",
+      "cloud_api_secret": "<cloud_api_secret>",
+      "kafka_api_key": "<kafka_api_key>",
+      "kafka_api_secret": "<kafka_api_secret>",
+      "kafka_rest_endpoint": "https://pkc-00000.us-central1.gcp.confluent.cloud:443",
+      "schema_registry_id": "lsrc-00000",
+      "schema_registry_api_key": "<schema_registry_api_key>",
+      "schema_registry_api_secret": "<schema_registry_api_secret>",
+      "schema_registry_rest_endpoint": "https://psrc-00000.us-central1.gcp.confluent.cloud"
+    }

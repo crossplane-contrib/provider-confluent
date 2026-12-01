@@ -1,0 +1,33 @@
+# Namespaced ProviderConfig: owned by the team of one namespace and only
+# usable by managed resources in that namespace. The credentials Secret is
+# always read from the namespace of the managed resource.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: team-a
+---
+apiVersion: confluent.m.crossplane.io/v1beta1
+kind: ProviderConfig
+metadata:
+  name: team-a
+  namespace: team-a
+spec:
+  credentials:
+    source: Secret
+    secretRef:
+      name: confluent-credentials
+      namespace: team-a
+      key: credentials
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: confluent-credentials
+  namespace: team-a
+type: Opaque
+stringData:
+  credentials: |
+    {
+      "cloud_api_key": "<cloud_api_key>",
+      "cloud_api_secret": "<cloud_api_secret>"
+    }

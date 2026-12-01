@@ -1,0 +1,17 @@
+apiVersion: confluent.m.crossplane.io/v1alpha1
+kind: IdentityPool
+metadata:
+  name: provider-confluent-test-identity-pool
+  namespace: team-a
+spec:
+  providerConfigRef:
+    kind: ProviderConfig
+    name: team-a
+  forProvider:
+    displayName: provider-confluent-test-identity-pool-ns
+    description: Test Identity Pool for provider-confluent
+    identityClaim: claims.sub
+    filter: claims.aud=="confluent"
+    identityProvider:
+      - idRef:
+          name: provider-confluent-test-identity-provider

@@ -1,0 +1,148 @@
+# Getting started with cluster-scoped resources (confluent.crossplane.io, the
+# API of provider-confluent v1): an environment, a Basic Kafka cluster, a
+# service account that administers the cluster, its API key, a topic and an
+# ACL, linked by references instead of hard-coded IDs.
+#
+# Needs the ProviderConfig "default" from
+# examples/cluster/providerconfig/providerconfig.yaml.
+#
+# Two values are only known once the cluster exists. Apply this file, wait
+# until the Cluster is Ready, then fill them in from the Cluster status and
+# apply again:
+#   CLUSTER_RBAC_CRN:      kubectl get cluster.confluent.crossplane.io getting-started -o jsonpath='{.status.atProvider.rbacCrn}'
+#   CLUSTER_REST_ENDPOINT: kubectl get cluster.confluent.crossplane.io getting-started -o jsonpath='{.status.atProvider.restEndpoint}'
+# Until then the RoleBinding, KafkaTopic and KafkaACL report an error.
+apiVersion: confluent.crossplane.io/v1alpha1
+kind: Environment
+metadata:
+  name: getting-started
+spec:
+  providerConfigRef:
+    name: default
+  forProvider:
+    displayName: getting-started
+    streamGovernance:
+      - package: ESSENTIALS
+---
+apiVersion: confluent.crossplane.io/v1alpha1
+kind: Cluster
+metadata:
+  name: getting-started
+spec:
+  providerConfigRef:
+    name: default
+  forProvider:
+    displayName: getting-started
+    availability: SINGLE_ZONE
+    cloud: AWS
+    region: us-east-2
+    basic:
+      - {}
+    environment:
+      - idRef:
+          name: getting-started
+---
+apiVersion: confluent.crossplane.io/v1alpha1
+kind: ServiceAccount
+metadata:
+  name: getting-started-admin
+spec:
+  providerConfigRef:
+    name: default
+  forProvider:
+    displayName: getting-started-admin
+    description: Administers the getting-started Kafka cluster
+---
+apiVersion: confluent.crossplane.io/v1alpha1
+kind: RoleBinding
+metadata:
+  name: getting-started-admin
+spec:
+  providerConfigRef:
+    name: default
+  forProvider:
+    roleName: CloudClusterAdmin
+    crnPattern: CLUSTER_RBAC_CRN
+    principalRef:
+      name: getting-started-admin
+---
+apiVersion: confluent.crossplane.io/v1alpha1
+kind: APIKey
+metadata:
+  name: getting-started-admin
+spec:
+  providerConfigRef:
+    name: default
+  forProvider:
+    displayName: getting-started-admin
+    owner:
+      - apiVersion: iam/v2
+        kind: ServiceAccount
+        idRef:
+          name: getting-started-admin
+    managedResource:
+      - apiVersion: cmk/v2
+        kind: Cluster
+        idRef:
+          name: getting-started
+        environment:
+          - idRef:
+              name: getting-started
+  # Holds api_key_id and api_key_secret, used by the topic and the ACL below.
+  writeConnectionSecretToRef:
+    name: getting-started-admin-kafka-key
+    namespace: crossplane-system
+---
+apiVersion: confluent.crossplane.io/v1alpha1
+kind: KafkaTopic
+metadata:
+  name: orders
+spec:
+  providerConfigRef:
+    name: default
+  forProvider:
+    topicName: orders
+    partitionsCount: 1
+    kafkaCluster:
+      - idRef:
+          name: getting-started
+    restEndpoint: CLUSTER_REST_ENDPOINT
+    credentials:
+      - keySecretRef:
+          name: getting-started-admin-kafka-key
+          namespace: crossplane-system
+          key: api_key_id
+        secretSecretRef:
+          name: getting-started-admin-kafka-key
+          namespace: crossplane-system
+          key: api_key_secret
+---
+apiVersion: confluent.crossplane.io/v1alpha1
+kind: KafkaACL
+metadata:
+  name: orders-read
+spec:
+  providerConfigRef:
+    name: default
+  forProvider:
+    kafkaCluster:
+      - idRef:
+          name: getting-started
+    restEndpoint: CLUSTER_REST_ENDPOINT
+    credentials:
+      - keySecretRef:
+          name: getting-started-admin-kafka-key
+          namespace: crossplane-system
+          key: api_key_id
+        secretSecretRef:
+          name: getting-started-admin-kafka-key
+          namespace: crossplane-system
+          key: api_key_secret
+    resourceType: TOPIC
+    resourceName: orders
+    patternType: LITERAL
+    operation: READ
+    permission: ALLOW
+    host: '*'
+    principalRef:
+      name: getting-started-admin
