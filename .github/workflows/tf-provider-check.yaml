@@ -1,0 +1,55 @@
+name: Terraform Provider Check
+
+# Opens (or updates) an issue when the Confluent Terraform provider has a newer
+# release than TERRAFORM_PROVIDER_VERSION in the Makefile. Bumping it needs
+# `make generate`, so it is not done automatically.
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'  # Mondays
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    if: github.repository_owner == 'crossplane-contrib'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Compare versions and open an issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPSTREAM: confluentinc/terraform-provider-confluent
+        run: |
+          set -euo pipefail
+          current=$(sed -n 's/^export TERRAFORM_PROVIDER_VERSION := //p' Makefile)
+          latest=$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name | sed 's/^v//')
+          echo "current $current, latest $latest"
+          newest=$(printf '%s\n%s\n' "$current" "$latest" | sort -V | tail -1)
+          if [ "$newest" = "$current" ]; then
+            echo "up to date"
+            exit 0
+          fi
+          title="Confluent Terraform provider $latest is available (we use $current)"
+          body="The Confluent Terraform provider has a newer release than \`TERRAFORM_PROVIDER_VERSION\` in the Makefile.
+
+          - Current: [$current](https://github.com/$UPSTREAM/releases/tag/v$current)
+          - Latest: [$latest](https://github.com/$UPSTREAM/releases/tag/v$latest)
+          - Changes: https://github.com/$UPSTREAM/blob/master/CHANGELOG.md
+
+          To update, set \`TERRAFORM_PROVIDER_VERSION\` in the Makefile, run \`make generate\` and check the CRD changes.
+
+          This issue is updated by the \`Terraform Provider Check\` workflow."
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label terraform-provider-update --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue edit "$existing" --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          else
+            gh label create terraform-provider-update --repo "$GITHUB_REPOSITORY" --color 5319e7 \
+              --description "A newer Confluent Terraform provider is available" 2>/dev/null || true
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body" --label terraform-provider-update
+          fi

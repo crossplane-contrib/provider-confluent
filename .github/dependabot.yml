@@ -1,0 +1,35 @@
+# Dependency updates. Renovate would be the Crossplane default, but the
+# Renovate app is not enabled for this repository yet. The Confluent Terraform
+# provider is not covered here: tf-provider-check.yaml opens an issue for new
+# releases instead, because a bump needs `make generate`.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      github-actions:
+        patterns: ["*"]
+    labels: [dependencies]
+
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      # k8s.io and controller-runtime have to move together with
+      # crossplane-runtime and upjet, so they are updated by hand.
+      go-minor-patch:
+        update-types: [minor, patch]
+        exclude-patterns:
+          - "k8s.io/*"
+          - "sigs.k8s.io/*"
+          - "github.com/crossplane/*"
+    ignore:
+      - dependency-name: "k8s.io/*"
+      - dependency-name: "sigs.k8s.io/*"
+      - dependency-name: "github.com/crossplane/*"
+      - dependency-name: "github.com/hashicorp/terraform-plugin-*"
+      - dependency-name: "github.com/confluentinc/terraform-provider-confluent"
+    labels: [dependencies]
