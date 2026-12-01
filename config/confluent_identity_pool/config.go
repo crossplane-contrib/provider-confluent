@@ -1,6 +1,6 @@
 package confluent_identity_pool
 
-import "github.com/crossplane/upjet/pkg/config"
+import "github.com/crossplane/upjet/v2/pkg/config"
 
 // Configure configures individual resources by adding custom ResourceConfigurators.
 func Configure(p *config.Provider) {
@@ -12,7 +12,7 @@ func Configure(p *config.Provider) {
 
 		// Allows us to reference the Identity Provider ID via spec.forProvider.identityProvider[].idRef
 		r.References["identity_provider.id"] = config.Reference{
-			Type: "IdentityProvider",
+			TerraformName: "confluent_identity_provider",
 		}
 	})
 }

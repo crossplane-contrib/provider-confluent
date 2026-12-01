@@ -1,6 +1,6 @@
 package confluent_certificate_pool
 
-import "github.com/crossplane/upjet/pkg/config"
+import "github.com/crossplane/upjet/v2/pkg/config"
 
 // Configure configures individual resources by adding custom ResourceConfigurators.
 func Configure(p *config.Provider) {
@@ -12,7 +12,7 @@ func Configure(p *config.Provider) {
 
 		// Allows us to reference the Certificate Authority ID via spec.forProvider.certificateAuthority[].idRef
 		r.References["certificate_authority.id"] = config.Reference{
-			Type: "CertificateAuthority",
+			TerraformName: "confluent_certificate_authority",
 		}
 	})
 }

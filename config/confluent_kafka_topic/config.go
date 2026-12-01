@@ -1,7 +1,8 @@
 package confluent_kafka_acl
 
 import (
-	"github.com/crossplane/upjet/pkg/config"
+	"github.com/crossplane-contrib/provider-confluent/config/common"
+	"github.com/crossplane/upjet/v2/pkg/config"
 )
 
 // Configure configures individual resources by adding custom ResourceConfigurators.
@@ -10,11 +11,12 @@ func Configure(p *config.Provider) {
 		// We need to override the default group that upjet generated for
 		r.ShortGroup = "confluent"
 		r.UseAsync = true
+		common.UnmarkSensitiveCredentials(r)
 		r.Kind = "KafkaTopic"
 
 		// Allows us to reference managedResource ID via spec.forProvider.managedResource.id
 		r.References["kafka_cluster.id"] = config.Reference{
-			Type: "Cluster",
+			TerraformName: "confluent_kafka_cluster",
 		}
 	})
 }

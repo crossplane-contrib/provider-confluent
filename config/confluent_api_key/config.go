@@ -1,7 +1,7 @@
 package confluent_api_key
 
 import (
-	"github.com/crossplane/upjet/pkg/config"
+	"github.com/crossplane/upjet/v2/pkg/config"
 )
 
 // Configure configures individual resources by adding custom ResourceConfigurators.
@@ -25,17 +25,17 @@ func Configure(p *config.Provider) {
 
 		// Allows us to reference managedResource ID via spec.forProvider.managedResource.id
 		r.References["managed_resource.id"] = config.Reference{
-			Type: "Cluster",
+			TerraformName: "confluent_kafka_cluster",
 		}
 
 		// Allows us to reference managedResource.environment ID via spec.forProvider.managedResource.environment.id
 		r.References["managed_resource.environment.id"] = config.Reference{
-			Type: "Environment",
+			TerraformName: "confluent_environment",
 		}
 
 		// Allows us to reference ServiceAccount ID via spec.forProvider.owner.id
 		r.References["owner.id"] = config.Reference{
-			Type: "ServiceAccount",
+			TerraformName: "confluent_service_account",
 		}
 
 	})
