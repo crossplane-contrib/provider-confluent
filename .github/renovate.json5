@@ -126,8 +126,11 @@
       "enabled": false
     },
     {
-      "description": "golangci-lint v2 needs a config migration: only on approval",
-      "matchDepNames": ["golangci/golangci-lint"],
+      // Go modules are covered above (major updates disabled). This covers
+      // tools, images, runners and actions, e.g. golangci-lint v2 (needs a
+      // config migration), Crossplane v2 or a new Ubuntu runner.
+      "description": "Major updates of tools, images and actions: only on approval",
+      "matchDatasources": ["!go"],
       "matchUpdateTypes": ["major"],
       "dependencyDashboardApproval": true
     },
