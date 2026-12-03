@@ -1,6 +1,6 @@
 module github.com/crossplane-contrib/provider-confluent
 
-go 1.24.2
+go 1.25.0
 
 require (
 	github.com/crossplane/crossplane-runtime v1.14.2
@@ -95,7 +95,7 @@ require (
 	golang.org/x/mod v0.13.0 // indirect
 	golang.org/x/net v0.17.0 // indirect
 	golang.org/x/oauth2 v0.27.0 // indirect
-	golang.org/x/sys v0.13.0 // indirect
+	golang.org/x/sys v0.44.0 // indirect
 	golang.org/x/term v0.13.0 // indirect
 	golang.org/x/text v0.13.0 // indirect
 	golang.org/x/time v0.3.0 // indirect
