@@ -1,0 +1,155 @@
+// Based on the Renovate configuration of crossplane-contrib/provider-upjet-azure.
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  // The maximum number of PRs to be created in parallel
+  "prConcurrentLimit": 5,
+  // The branches renovate should target
+  "baseBranchPatterns": ["main"],
+  // Monthly, to keep the noise low for a small maintainer team
+  "schedule": ["* 0-6 1 * *"],
+  "postUpdateOptions": ["gomodTidy"],
+  // By default, renovate will auto-detect whether semantic commits have been used
+  // in the recent history and comply with that, we explicitly disable it
+  "semanticCommits": "disabled",
+  // All PRs should have a label
+  "labels": ["automated", "renovate"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Bump Go version in GH Action workflows",
+      "managerFilePatterns": ["/^\\.github\\/workflows\\/[^/]+\\.ya?ml$/"],
+      "matchStrings": ["GO_VERSION: ['\"]?(?<currentValue>.*?)['\"]?\\n"],
+      "datasourceTemplate": "golang-version",
+      "depNameTemplate": "go",
+      "packageNameTemplate": "go",
+      "depTypeTemplate": "golang"
+    },
+    {
+      "customType": "regex",
+      "description": "Bump golangci-lint version in workflows (with a leading v)",
+      "managerFilePatterns": ["/^\\.github\\/workflows\\/[^/]+\\.ya?ml$/"],
+      "matchStrings": ["GOLANGCI_VERSION: ['\"]?(?<currentValue>.*?)['\"]?\\n"],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "golangci/golangci-lint"
+    },
+    {
+      "customType": "regex",
+      "description": "Bump golangci-lint version in the Makefile (without a leading v)",
+      "managerFilePatterns": ["/^Makefile$/"],
+      "matchStrings": ["GOLANGCILINT_VERSION \\??= (?<currentValue>.*?)\\n"],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "golangci/golangci-lint",
+      "extractVersionTemplate": "^v(?<version>.*)$"
+    },
+    {
+      "customType": "regex",
+      "description": "Bump Docker Buildx version in workflows",
+      "managerFilePatterns": ["/^\\.github\\/workflows\\/[^/]+\\.ya?ml$/"],
+      "matchStrings": ["DOCKER_BUILDX_VERSION: ['\"]?(?<currentValue>.*?)['\"]?\\n"],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "docker/buildx"
+    },
+    {
+      "customType": "regex",
+      "description": "Bump Uptest version in the Makefile",
+      "managerFilePatterns": ["/^Makefile$/"],
+      "matchStrings": ["UPTEST_VERSION \\??= (?<currentValue>.*?)\\n"],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "crossplane/uptest"
+    },
+    {
+      "customType": "regex",
+      "description": "Bump kind version in the Makefile",
+      "managerFilePatterns": ["/^Makefile$/"],
+      "matchStrings": ["KIND_VERSION \\??= (?<currentValue>.*?)\\n"],
+      "datasourceTemplate": "github-tags",
+      "depNameTemplate": "kubernetes-sigs/kind"
+    },
+    {
+      "customType": "regex",
+      "description": "Bump Crossplane version in the Makefile",
+      "managerFilePatterns": ["/^Makefile$/"],
+      "matchStrings": ["CROSSPLANE_VERSION \\??= (?<currentValue>.*?)\\n"],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "crossplane/crossplane"
+    },
+    {
+      // A new Terraform provider needs `make generate` and a review of the
+      // schema changes, so these updates wait for approval in the Dependency
+      // Dashboard (see packageRules). TERRAFORM_VERSION (the Terraform CLI) is
+      // deliberately not managed: 1.5.7 is the last MPL-licensed release.
+      "customType": "regex",
+      "description": "Confluent Terraform provider version in the Makefile",
+      "managerFilePatterns": ["/^Makefile$/"],
+      "matchStrings": ["TERRAFORM_PROVIDER_VERSION :?= (?<currentValue>.*?)\\n"],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "confluentinc/terraform-provider-confluent",
+      "extractVersionTemplate": "^v(?<version>.*)$"
+    }
+  ],
+  "vulnerabilityAlerts": {"enabled": true},
+  "osvVulnerabilityAlerts": true,
+  "packageRules": [
+    {
+      "description": "Terraform provider and plugin SDK: only on approval, they need make generate",
+      "matchPackageNames": [
+        "confluentinc/terraform-provider-confluent",
+        "github.com/confluentinc/terraform-provider-confluent",
+        "github.com/hashicorp/terraform-plugin-{/,}**"
+      ],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "matchDatasources": ["go"],
+      "matchDepNames": ["k8s.io/client-go"],
+      "allowedVersions": "<1.0"
+    },
+    {
+      "description": "k8s and Crossplane Go modules move together with Upjet: only on approval",
+      "matchDatasources": ["go"],
+      "matchPackageNames": ["k8s.io{/,}**", "sigs.k8s.io{/,}**", "github.com/crossplane{/,}**"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Other Go modules: non-major updates in one group, no major updates",
+      "matchDatasources": ["go"],
+      "matchPackageNames": ["!k8s.io{/,}**", "!sigs.k8s.io{/,}**", "!github.com/crossplane{/,}**", "!github.com/hashicorp/terraform-plugin-{/,}**", "!github.com/confluentinc/terraform-provider-confluent"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "groupName": "all non-major go dependencies"
+    },
+    {
+      "matchDatasources": ["go"],
+      "matchPackageNames": ["!k8s.io{/,}**", "!sigs.k8s.io{/,}**", "!github.com/crossplane{/,}**"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
+      "description": "golangci-lint v2 needs a config migration: only on approval",
+      "matchDepNames": ["golangci/golangci-lint"],
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "matchDepNames": ["golangci/golangci-lint"],
+      "groupName": "golangci-lint versions in CI",
+      "groupSlug": "golangci-lint-in-ci"
+    },
+    {
+      "matchDatasources": ["golang-version"],
+      "matchDepNames": ["go"],
+      "groupName": "golang versions",
+      "groupSlug": "golang-versions",
+      "separateMinorPatch": true
+    },
+    {
+      "matchDepTypes": ["action"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "all non-major github actions"
+    },
+    {
+      "matchDepTypes": ["action"],
+      "pinDigests": true
+    }
+  ]
+}
