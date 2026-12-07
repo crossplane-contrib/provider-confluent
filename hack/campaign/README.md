@@ -79,6 +79,8 @@ hack/campaign/block1.sh cluster
   replaced by the placeholders the mock uses.
 - Only the Cloud API is recorded. Kafka REST and Schema Registry (Block 2) use their own
   hosts and are not covered by this proxy.
+- `record-run.sh block2 namespaced` does all of this in one go (proxy, credentials with `endpoint`, provider
+  with `REHEARSAL=1`, the block) and restores everything afterwards, also after an error or Ctrl-C.
 - Without the proxy, unset `CONFLUENT_ENDPOINT` and run `setup-credentials.sh` again, so the
   credentials JSON loses the `endpoint` key, and start the provider without `REHEARSAL`.
 
