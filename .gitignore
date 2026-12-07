@@ -13,3 +13,6 @@ cover.out
 .idea/
 kubeconfig
 cmd/provider/provider__pycache__/
+
+# test campaign results (tables of runs against a real account)
+/hack/campaign/results/
