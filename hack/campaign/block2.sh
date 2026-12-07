@@ -175,6 +175,7 @@ run_scope() {
 
   # --- delete: dependants first, then the cluster, the cost counter stops there
   use_key "$SCOPE" "$(nm key-kafka)" || true   # the checks below talk to Kafka again; the last key loaded was the Schema Registry one
+  use_key "$SCOPE" "$(nm key-kafka)" || true   # the checks below talk to Kafka again; the last key loaded was the Schema Registry one
   delete_mr acl KafkaACL "$TIMEOUT" && { [ -z "$CID" ] || [ "$(kapi GET "$REST/kafka/v3/clusters/$CID/acls?resource_type=TOPIC&resource_name=$topic" | jq '.data|length' 2>/dev/null)" = 0 ] && res KafkaACL "$SCOPE" Delete PASS || res KafkaACL "$SCOPE" Delete FAIL "ACL still in Kafka"; }
   delete_mr topic KafkaTopic "$TIMEOUT" && { kapi GET "$REST/kafka/v3/clusters/$CID/topics/$topic" >/dev/null; [ $? = 44 ] && res KafkaTopic "$SCOPE" Delete PASS || res KafkaTopic "$SCOPE" Delete FAIL "topic still in Kafka"; }
   delete_mr key-kafka "APIKey (Kafka)" "$TIMEOUT" && res APIKey "$SCOPE" Delete PASS "Kafka key"
