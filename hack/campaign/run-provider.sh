@@ -19,7 +19,7 @@ case ${1:-} in
     [ -x "$BIN" ] || { echo "no provider binary at $BIN (run make build)" >&2; exit 1; }
     umask 077
     ENABLE_ENDPOINT_OVERRIDE=$([ "${REHEARSAL:-0}" = 1 ] && echo true || echo false) \
-      setsid nohup "$BIN" --poll "${POLL:-30s}" --max-reconcile-rate 10 --metrics-bind-address 127.0.0.1:18184 \
+      setsid nohup "$BIN" --poll "${POLL:-30s}" --max-reconcile-rate 10 --metrics-bind-address "${METRICS_ADDR:-127.0.0.1:18184}" \
       > "$LOGF" 2>&1 < /dev/null &
     echo $! > "$PIDF"; sleep 3
     alive && echo "started (pid $(cat "$PIDF")), context $(kubectl config current-context)" || { echo "exited at once:"; tail -n 20 "$LOGF"; exit 1; } ;;

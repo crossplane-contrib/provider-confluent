@@ -133,6 +133,9 @@ class H(BaseHTTPRequestHandler):
             STATS[self.command] += 1
         if LATENCY:
             time.sleep(LATENCY)
+        if self._tenant().startswith("WRONGKEY"):  # the campaign tests a wrong key against the mock with this prefix
+            self._send(401, {"errors": [{"id": "x", "status": "401", "code": "invalid_token", "detail": "Unauthorized"}]})
+            return True
         if time.time() < OUTAGE_UNTIL[0]:
             self._send(503, {"errors": [{"status": "503", "detail": "outage"}]})
             return True
