@@ -79,13 +79,14 @@
       // schema changes, so these updates wait for approval in the Dependency
       // Dashboard (see packageRules). TERRAFORM_VERSION (the Terraform CLI) is
       // deliberately not managed: 1.5.7 is the last MPL-licensed release.
+      // The versions come from the Terraform Registry: the confluentinc GitHub
+      // organization has an IP allow list that blocks the Renovate app.
       "customType": "regex",
       "description": "Confluent Terraform provider version in the Makefile",
       "managerFilePatterns": ["/^Makefile$/"],
       "matchStrings": ["TERRAFORM_PROVIDER_VERSION :?= (?<currentValue>.*?)\\n"],
-      "datasourceTemplate": "github-releases",
-      "depNameTemplate": "confluentinc/terraform-provider-confluent",
-      "extractVersionTemplate": "^v(?<version>.*)$"
+      "datasourceTemplate": "terraform-provider",
+      "depNameTemplate": "confluentinc/confluent"
     }
   ],
   "vulnerabilityAlerts": {"enabled": true},
@@ -94,7 +95,7 @@
     {
       "description": "Terraform provider and plugin SDK: only on approval, they need make generate",
       "matchPackageNames": [
-        "confluentinc/terraform-provider-confluent",
+        "confluentinc/confluent",
         "github.com/confluentinc/terraform-provider-confluent",
         "github.com/hashicorp/terraform-plugin-{/,}**"
       ],
@@ -125,8 +126,11 @@
       "enabled": false
     },
     {
-      "description": "golangci-lint v2 needs a config migration: only on approval",
-      "matchDepNames": ["golangci/golangci-lint"],
+      // Go modules are covered above (major updates disabled). This covers
+      // tools, images, runners and actions, e.g. golangci-lint v2 (needs a
+      // config migration), Crossplane v2 or a new Ubuntu runner.
+      "description": "Major updates of tools, images and actions: only on approval",
+      "matchDatasources": ["!go"],
       "matchUpdateTypes": ["major"],
       "dependencyDashboardApproval": true
     },
