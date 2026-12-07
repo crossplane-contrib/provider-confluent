@@ -8,12 +8,12 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); . "$HERE/lib.sh"; need_creds
 CREDS=$(jq -n --arg k "$CONFLUENT_CLOUD_API_KEY" --arg s "$CONFLUENT_CLOUD_API_SECRET" --arg e "${CONFLUENT_ENDPOINT:-}" \
   '{cloud_api_key:$k, cloud_api_secret:$s} + (if $e == "" then {} else {endpoint:$e} end)')
-for ns in crossplane-system campaign; do $K get ns "$ns" >/dev/null 2>&1 || $K create ns "$ns" >/dev/null; done
+for ns in crossplane-system campaign; do $KCTL get ns "$ns" >/dev/null 2>&1 || $KCTL create ns "$ns" >/dev/null; done
 # the JSON goes in on stdin, not as an argument, so it is not visible in the process list
-secret() { printf '%s' "$CREDS" | $K -n "$1" create secret generic "$2" --from-file=credentials=/dev/stdin --dry-run=client -o yaml | $K apply -f - >/dev/null; }
+secret() { printf '%s' "$CREDS" | $KCTL -n "$1" create secret generic "$2" --from-file=credentials=/dev/stdin --dry-run=client -o yaml | $KCTL apply -f - >/dev/null; }
 secret crossplane-system confluent-provider-config
 secret campaign confluent-credentials
-$K apply -f - >/dev/null <<'YAML'
+$KCTL apply -f - >/dev/null <<'YAML'
 apiVersion: confluent.crossplane.io/v1beta1
 kind: ProviderConfig
 metadata: {name: default}
@@ -30,4 +30,4 @@ spec:
     source: Secret
     secretRef: {namespace: campaign, name: confluent-credentials, key: credentials}
 YAML
-log "secrets and ProviderConfigs are in place (context: $($K config current-context))"
+log "secrets and ProviderConfigs are in place (context: $($KCTL config current-context))"

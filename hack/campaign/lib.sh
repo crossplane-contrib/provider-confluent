@@ -7,7 +7,7 @@
 # and are never printed. CONFLUENT_ENDPOINT overrides the API URL (rehearsal
 # against hack/bench/mock.py only).
 : "${KUBECONFIG:?set KUBECONFIG to the cluster of the campaign}"
-K=${KUBECTL:-kubectl}
+KCTL=${KUBECTL:-kubectl}
 API=${CONFLUENT_ENDPOINT:-https://api.confluent.cloud}
 PREFIX=pc-campaign          # every object of the campaign has a display name starting with this
 LABEL=pc-campaign=true      # and every managed resource carries this label
@@ -54,7 +54,7 @@ wait_for() {  # wait_for SECONDS CMD...: until CMD succeeds
 
 # kind -> CRD name(s), e.g. "environments.confluent.crossplane.io environments.confluent.m.crossplane.io"
 crds_of() {
-  $K get crd -o json | jq -r --arg kinds "$*" '
+  $KCTL get crd -o json | jq -r --arg kinds "$*" '
     ($kinds | split(" ")) as $k
     | .items[] | select(.spec.group | test("^confluent(\\.m)?\\.crossplane\\.io$"))
     | select(.spec.names.kind as $n | $k | index($n)) | .metadata.name'

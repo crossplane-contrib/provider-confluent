@@ -15,7 +15,7 @@ Use it by pointing everything at the proxy: CONFLUENT_ENDPOINT=http://127.0.0.1:
 setup-credentials.sh, block1.sh and cleanup.sh, and REHEARSAL=1 for run-provider.sh (the provider
 only accepts an endpoint override with that switch). Listens on 127.0.0.1 only.
 """
-import json, os, re, sys, threading, time, urllib.error, urllib.request
+import gzip, json, os, re, sys, threading, time, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 18990
@@ -74,8 +74,14 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+        plain = data
+        if r.headers.get("Content-Encoding", "").lower() == "gzip":  # the provider asks for gzip; record what it says in clear
+            try:
+                plain = gzip.decompress(data)
+            except OSError:
+                pass
         rec = {"t": round(t0, 3), "ms": round((time.time() - t0) * 1000), "method": self.command, "path": self.path,
-               "status": getattr(r, "status", None) or r.code, "request": as_json(body), "response": as_json(data)}
+               "status": getattr(r, "status", None) or r.code, "request": as_json(body), "response": as_json(plain)}
         with LOCK, open(os.open(FILE, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "a") as f:
             f.write(json.dumps(rec) + "\n")
 

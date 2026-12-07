@@ -25,12 +25,12 @@ for layer in "${LAYERS[@]}"; do
   # shellcheck disable=SC2046
   crds=$(crds_of $layer | paste -sd, -)
   [ -n "$crds" ] || continue
-  left() { $K get "$crds" -A -l "$LABEL" -o name 2>/dev/null | wc -l; }
+  left() { $KCTL get "$crds" -A -l "$LABEL" -o name 2>/dev/null | wc -l; }
   [ "$(left)" = 0 ] && continue
   log "deleting: $layer ($(left) resources)"
-  $K delete "$crds" -A -l "$LABEL" --wait=false >/dev/null
+  $KCTL delete "$crds" -A -l "$LABEL" --wait=false >/dev/null
   if ! wait_for "$TIMEOUT" eval '[ "$(left)" = 0 ]'; then
-    log "STILL THERE after ${TIMEOUT}s (is the provider running?):"; $K get "$crds" -A -l "$LABEL" -o name; exit 2
+    log "STILL THERE after ${TIMEOUT}s (is the provider running?):"; $KCTL get "$crds" -A -l "$LABEL" -o name; exit 2
   fi
 done
 log "all labelled managed resources are gone"

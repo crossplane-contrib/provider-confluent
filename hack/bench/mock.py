@@ -38,7 +38,14 @@ TEMPLATES = {
     "clusters": ("kafka_cluster.json", "lkc"),
     "role-bindings": ("role_binding.json", "rb"),
     "api-keys": ("api_key.json", "KEY"),
+    "identity-providers": ("identity_provider.json", "op"),
+    "identity-pools": ("identity_pool.json", "pool"),
 }
+# Status codes the real API answers (recorded 2026-12-07, hack/campaign/record-proxy.py), where they are not 201 / 204
+POST_STATUS = {"identity-providers": 200, "identity-pools": 200, "api-keys": 202}
+DELETE_STATUS = {"identity-providers": 200, "identity-pools": 200, "role-bindings": 200}
+# The real API answers 403, not 404, for API keys and role bindings that do not exist (any more)
+FORBIDDEN_WHEN_MISSING = ("api-keys", "role-bindings")
 # clusters report PROVISIONING for this long after creation, like the real API
 PROVISION_S = float(os.environ.get("MOCK_PROVISION_S", "0"))
 RATE_LIMIT = float(os.environ.get("MOCK_RATE_LIMIT", "0"))  # requests per second and API key, 0 = off
@@ -326,7 +333,7 @@ class H(BaseHTTPRequestHandler):
                     STORE[sr + (sid,)] = {"api_version": "srcm/v3", "kind": "Cluster", "id": sid,
                                           "spec": {"environment": {"id": env}, "package": "ESSENTIALS", "http_endpoint": BASE},
                                           "status": {"phase": "PROVISIONED"}}
-        self._send(201, {k: v for k, v in obj.items() if k != "_born"})
+        self._send(POST_STATUS.get(p[-1], 201), {k: v for k, v in obj.items() if k != "_born"})
 
     def do_GET(self):
         if self.path == "/_stats":
@@ -360,6 +367,8 @@ class H(BaseHTTPRequestHandler):
             items = [{k2: v2 for k2, v2 in v.items() if k2 != "_born"} for k, v in STORE.items() if k[:-1] == p]
         if items or p[-1] in TEMPLATES:
             return self._send(200, {"api_version": "v2", "kind": "list", "data": items})
+        if len(p) > 1 and p[-2] in FORBIDDEN_WHEN_MISSING:
+            return self._send(403, {"errors": [{"id": "x", "status": "403", "code": "access_denied", "detail": "access denied"}]})
         self._notfound()
 
     def do_PATCH(self):
@@ -392,7 +401,7 @@ class H(BaseHTTPRequestHandler):
                 for k in [k for k, v in STORE.items() if k[1:4] == ("srcm", "v3", "clusters") and k[0] == p[0]
                           and v.get("spec", {}).get("environment", {}).get("id") == p[-1]]:
                     del STORE[k]
-        self._send(204) if existed is not None else self._notfound()
+        self._send(DELETE_STATUS.get(p[-2], 204)) if existed is not None else self._notfound()
 
 
 ThreadingHTTPServer((BIND, PORT), H).serve_forever()

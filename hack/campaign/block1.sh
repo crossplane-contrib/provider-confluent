@@ -59,7 +59,7 @@ crd() { # crd SCOPE KIND -> CRD name of that kind in the group of the scope
   if [ "$1" = cluster ]; then crds_of "$2" | grep -v '\.m\.crossplane\.io$' | head -1
   else crds_of "$2" | grep '\.m\.crossplane\.io$' | head -1; fi; }
 mr() { local n; n=$(crd "$1" "$2"); if [ "$1" = cluster ]; then echo "$n/$3"; else echo "-n campaign $n/$3"; fi; }
-kget() { $K get $(mr "$1" "$2" "$3") -o jsonpath="$4" 2>/dev/null; }   # kget SCOPE KIND NAME JSONPATH
+kget() { $KCTL get $(mr "$1" "$2" "$3") -o jsonpath="$4" 2>/dev/null; }   # kget SCOPE KIND NAME JSONPATH
 is_ready() { [ "$(kget "$1" "$2" "$3" '{.status.conditions[?(@.type=="Ready")].status}')" = True ] \
           && [ "$(kget "$1" "$2" "$3" '{.status.conditions[?(@.type=="Synced")].status}')" = True ]; }
 ext() { kget "$1" "$2" "$3" '{.metadata.annotations.crossplane\.io/external-name}'; }
@@ -74,17 +74,17 @@ name() { echo "$PREFIX-$(short "$2")-$(sfx "$1")"; }
 run_scope() {
   local s=$1 k n id env_id idp_id
   log "=== scope: $s ==="
-  [ "$s" = namespaced ] && { $K get ns campaign >/dev/null 2>&1 || { echo "run setup-credentials.sh first" >&2; return 1; }; }
+  [ "$s" = namespaced ] && { $KCTL get ns campaign >/dev/null 2>&1 || { echo "run setup-credentials.sh first" >&2; return 1; }; }
   # --- create: the independent ones first, then what needs an id
-  for k in Environment ServiceAccount IdentityProvider; do manifest "$s" "$k" | $K apply -f - >/dev/null; done
-  manifest "$s" APIKey | $K apply -f - >/dev/null; manifest "$s" IdentityPool | $K apply -f - >/dev/null
+  for k in Environment ServiceAccount IdentityProvider; do manifest "$s" "$k" | $KCTL apply -f - >/dev/null; done
+  manifest "$s" APIKey | $KCTL apply -f - >/dev/null; manifest "$s" IdentityPool | $KCTL apply -f - >/dev/null
   for k in Environment ServiceAccount IdentityProvider APIKey IdentityPool; do
     if wait_for "$TIMEOUT" is_ready "$s" "$k" "$(name "$s" $k)"; then res "$k" "$s" Create PASS
     else res "$k" "$s" Create FAIL "not Ready/Synced after ${TIMEOUT}s: $(kget "$s" "$k" "$(name "$s" $k)" '{.status.conditions[?(@.type=="Synced")].message}' | cut -c1-160)"; fi
   done
   env_id=$(ext "$s" Environment "$(name "$s" Environment)")
   [ -n "$env_id" ] || { res RoleBinding "$s" Create FAIL "environment has no id"; return 1; }
-  manifest "$s" RoleBinding "$env_id" | $K apply -f - >/dev/null
+  manifest "$s" RoleBinding "$env_id" | $KCTL apply -f - >/dev/null
   if wait_for "$TIMEOUT" is_ready "$s" RoleBinding "$(name "$s" RoleBinding)"; then res RoleBinding "$s" Create PASS
   else res RoleBinding "$s" Create FAIL "not Ready/Synced after ${TIMEOUT}s: $(kget "$s" RoleBinding "$(name "$s" RoleBinding)" '{.status.conditions[?(@.type=="Synced")].message}' | cut -c1-160)"; fi
 
@@ -111,14 +111,14 @@ run_scope() {
 
   # --- update: change a field, it must arrive in Confluent and the id must stay
   local env_before=$env_id sa_id; sa_id=$(ext "$s" ServiceAccount "$(name "$s" ServiceAccount)")
-  $K patch $(mr "$s" Environment "$(name "$s" Environment)") --type=merge -p "{\"spec\":{\"forProvider\":{\"displayName\":\"$(name "$s" Environment)-v2\"}}}" >/dev/null
-  $K patch $(mr "$s" ServiceAccount "$(name "$s" ServiceAccount)") --type=merge -p '{"spec":{"forProvider":{"description":"changed by block1"}}}' >/dev/null
+  $KCTL patch $(mr "$s" Environment "$(name "$s" Environment)") --type=merge -p "{\"spec\":{\"forProvider\":{\"displayName\":\"$(name "$s" Environment)-v2\"}}}" >/dev/null
+  $KCTL patch $(mr "$s" ServiceAccount "$(name "$s" ServiceAccount)") --type=merge -p '{"spec":{"forProvider":{"description":"changed by block1"}}}' >/dev/null
   env_named_v2() { [ "$(api GET "$(api_path Environment "$env_id")" | apiname)" = "$(name "$s" Environment)-v2" ]; }
   sa_changed() { [ "$(api GET "$(api_path ServiceAccount "$sa_id")" | jq -r .description)" = "changed by block1" ]; }
   if wait_for 180 env_named_v2 && [ "$(ext "$s" Environment "$(name "$s" Environment)")" = "$env_before" ]; then res Environment "$s" Update PASS; else res Environment "$s" Update FAIL "name or id wrong in Confluent"; fi
   if wait_for 180 sa_changed && [ "$(ext "$s" ServiceAccount "$(name "$s" ServiceAccount)")" = "$sa_id" ]; then res ServiceAccount "$s" Update PASS; else res ServiceAccount "$s" Update FAIL; fi
   # put the name back so the cleanup prefix still matches and drift stays quiet
-  $K patch $(mr "$s" Environment "$(name "$s" Environment)") --type=merge -p "{\"spec\":{\"forProvider\":{\"displayName\":\"$(name "$s" Environment)\"}}}" >/dev/null
+  $KCTL patch $(mr "$s" Environment "$(name "$s" Environment)") --type=merge -p "{\"spec\":{\"forProvider\":{\"displayName\":\"$(name "$s" Environment)\"}}}" >/dev/null
 
   # --- import: objects created through the API are adopted unchanged
   for k in Environment ServiceAccount; do
@@ -128,19 +128,19 @@ run_scope() {
     iid=$(jq -r .id <<<"$created")
     [ -n "$iid" ] && [ "$iid" != null ] || { res "$k" "$s" Import FAIL "could not create the object through the API"; continue; }
     { manifest "$s" "$k" | sed -e "s/^  name: .*/  name: $iname/" -e "s/displayName: .*/displayName: $iname/" -e "/^    description:/s/:.*/: import test/" \
-        -e "s#^  labels:#  annotations: {crossplane.io/external-name: $iid}\n  labels:#"; } | $K apply -f - >/dev/null
+        -e "s#^  labels:#  annotations: {crossplane.io/external-name: $iid}\n  labels:#"; } | $KCTL apply -f - >/dev/null
     if wait_for "$TIMEOUT" is_ready "$s" "$k" "$iname"; then
       [ "$(api GET "$(api_path "$k" "$iid")" | apiname)" = "$iname" ] && [ "$(ext "$s" "$k" "$iname")" = "$iid" ] \
         && res "$k" "$s" Import PASS || res "$k" "$s" Import FAIL "name or external-name changed"
     else res "$k" "$s" Import FAIL "not Ready after ${TIMEOUT}s"; fi
-    $K delete $(mr "$s" "$k" "$iname") --wait=false >/dev/null
+    $KCTL delete $(mr "$s" "$k" "$iname") --wait=false >/dev/null
   done
 
   # --- delete: dependants first
   for k in IdentityPool RoleBinding APIKey IdentityProvider ServiceAccount Environment; do
     id=$(ext "$s" "$k" "$(name "$s" $k)")
-    $K delete $(mr "$s" "$k" "$(name "$s" $k)") --wait=false >/dev/null
-    gone() { ! $K get $(mr "$s" "$k" "$(name "$s" $k)") >/dev/null 2>&1; }
+    $KCTL delete $(mr "$s" "$k" "$(name "$s" $k)") --wait=false >/dev/null
+    gone() { ! $KCTL get $(mr "$s" "$k" "$(name "$s" $k)") >/dev/null 2>&1; }
     if wait_for "$TIMEOUT" gone; then
       p=$([ "$k" = IdentityPool ] && echo "/iam/v2/identity-providers/$idp_id/identity-pools/$id" || api_path "$k" "$id")
       api GET "$p" >/dev/null; rc=$?
@@ -151,7 +151,7 @@ run_scope() {
   done
   for k in Environment ServiceAccount; do  # the imported ones were deleted above through their MRs
     iname="$PREFIX-import-$(short "$k")-$(sfx "$s")"
-    gone_i() { ! $K get $(mr "$s" "$k" "$iname") >/dev/null 2>&1; }
+    gone_i() { ! $KCTL get $(mr "$s" "$k" "$iname") >/dev/null 2>&1; }
     wait_for "$TIMEOUT" gone_i && res "$k" "$s" "Delete (imported)" PASS || res "$k" "$s" "Delete (imported)" FAIL "MR still there"
   done
 }

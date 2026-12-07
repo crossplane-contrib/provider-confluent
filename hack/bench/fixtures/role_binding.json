@@ -4,9 +4,9 @@
   "id": "rb-OOXL7",
   "metadata": {
     "self": "https://api.confluent.cloud/iam/v2/role-bindings/rb-OOXL7",
-    "created_at": "2021-08-08T18:23:41.849685Z",
-    "resource_name": "crn://confluent.cloud/organization=0d9c5d94-e4fe-44ec-9cf1-bd99761fca75/rolebinding=rb-OOXL7"
+    "created_at": "2021-08-08T18:23:41.849685Z"
   },
   "principal": "User:u-vr99n5",
-  "role_name": "CloudClusterAdmin"
+  "role_name": "CloudClusterAdmin",
+  "api_version": "iam/v2"
 }

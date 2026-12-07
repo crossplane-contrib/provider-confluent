@@ -6,7 +6,7 @@ RoleBinding, IdentityProvider, IdentityPool, in both API groups. They were rehea
 endpoints and pagination in `lib.sh` and `cleanup.sh` are written from memory of the Confluent
 API and are only checked against the mock.
 
-Rules: the key lives only in your shell. The scripts hand it to `curl` on stdin and to `kubectl`
+Rules: the key lives only in your shell. Never `source` the scripts (`. ./lib.sh`) in the shell that holds the key: start them as programs. The scripts hand it to `curl` on stdin and to `kubectl`
 on stdin, never print it and never write it to a file. Look at every output before you share it.
 
 ## Files
