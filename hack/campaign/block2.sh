@@ -16,6 +16,7 @@
 # Whatever happens (error, Ctrl-C), the script runs cleanup.sh at the end, which deletes everything labelled
 # pc-campaign=true and lists orphans. If that fails, delete the cluster in the Confluent console by hand.
 set -uo pipefail
+trap '' PIPE   # a closed tee must not stop the cleanup at the end
 HERE=$(cd "$(dirname "$0")" && pwd); . "$HERE/lib.sh"; need_creds
 : "${CLUSTER_PRICE_PER_HOUR:?set CLUSTER_PRICE_PER_HOUR to the hourly price of a Basic cluster (official price page); 0 only for the mock}"
 SCOPES=${1:-cluster}; [ "$SCOPES" = both ] && SCOPES="cluster namespaced"
@@ -91,8 +92,9 @@ kget() { $KCTL get $(mr "$1") -o jsonpath="$2" 2>/dev/null; }          # kget WH
 ext() { kget "$1" '{.metadata.annotations.crossplane\.io/external-name}'; }
 ready() { [ "$(kget "$1" '{.status.conditions[?(@.type=="Ready")].status}')" = True ] && [ "$(kget "$1" '{.status.conditions[?(@.type=="Synced")].status}')" = True ]; }
 apply() { local w; for w in "$@"; do mf $w | $KCTL apply -f - >/dev/null; done; }   # word splitting on purpose: "rb-kafka CRN"
+paid_or_ready() { ready "$1" || kget "$1" '{.status.conditions[?(@.type=="Synced")].message}' | grep -q 'Payment Required'; }   # 402: stop waiting, retries cannot help
 wait_ready() { # wait_ready WHAT TIMEOUT RESOURCE_LABEL
-  if wait_for "$2" ready "$1"; then res "$3" "$SCOPE" Create PASS; return 0
+  if wait_for "$2" paid_or_ready "$1" && ready "$1"; then res "$3" "$SCOPE" Create PASS; return 0
   else res "$3" "$SCOPE" Create FAIL "not Ready/Synced after ${2}s: $(kget "$1" '{.status.conditions[?(@.type=="Synced")].message}' | cut -c1-200)"; return 1; fi; }
 gone() { ! $KCTL get $(mr "$1") >/dev/null 2>&1; }
 delete_mr() { # delete_mr WHAT LABEL TIMEOUT
