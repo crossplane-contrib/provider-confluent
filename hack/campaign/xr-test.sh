@@ -28,8 +28,8 @@ if ! $KCTL -n crossplane-system get deploy crossplane >/dev/null 2>&1; then
   [ "${INSTALL_CROSSPLANE:-0}" = 1 ] || { echo "Crossplane is not installed in $($KCTL config current-context); run with INSTALL_CROSSPLANE=1" >&2; exit 1; }
   log "installing Crossplane $CPV"
   $HELM repo add crossplane-stable https://charts.crossplane.io/stable >/dev/null 2>&1; $HELM repo update >/dev/null 2>&1
-  $HELM install crossplane crossplane-stable/crossplane --namespace crossplane-system --create-namespace --version "$CPV" --wait --timeout 5m >/dev/null \
-    && res "Crossplane $CPV installed" - PASS || { res "Crossplane install" - FAIL; exit 1; }
+  $HELM install crossplane crossplane-stable/crossplane --namespace crossplane-system --create-namespace --version "$CPV" --wait --timeout ${HELM_TIMEOUT:-5m} >/dev/null \
+    && res "Crossplane $CPV installed" - PASS || { res "Crossplane install" - FAIL; $KCTL -n crossplane-system get pods 2>&1 | head -8; $KCTL -n crossplane-system logs deploy/crossplane -c crossplane-init --tail 12 2>&1 | cut -c1-300; $KCTL -n crossplane-system get events --sort-by=.lastTimestamp 2>&1 | tail -6 | cut -c1-250; exit 1; }
 fi
 # Crossplane may manage the Confluent kinds even when the provider is not installed as a package
 $KCTL apply -f - >/dev/null <<'YAML'
