@@ -12,7 +12,8 @@
     "availability": "MULTI_ZONE",
     "cloud": "GCP",
     "config": {
-      "kind": "Standard"
+      "kind": "Standard",
+      "max_ecku": 50
     },
     "deletion_protection": false,
     "display_name": "TestCluster",
@@ -30,10 +31,17 @@
     },
     "http_endpoint": "https://pkc-0wg55.us-central1.gcp.confluent.cloud:443",
     "kafka_bootstrap_endpoint": "SASL_SSL://pkc-0wg55.us-central1.gcp.confluent.cloud:9092",
-    "region": "us-central1"
+    "region": "us-central1",
+    "api_endpoint": "",
+    "endpoints": {
+      "PUBLIC": {
+        "connection_type": "PUBLIC",
+        "http_endpoint": "https://pkc-0wg55.us-central1.gcp.confluent.cloud:443",
+        "kafka_bootstrap_endpoint": "pkc-0wg55.us-central1.gcp.confluent.cloud:9092"
+      }
+    }
   },
   "status": {
     "phase": "PROVISIONING"
   }
 }
-

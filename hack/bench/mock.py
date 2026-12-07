@@ -42,7 +42,7 @@ TEMPLATES = {
     "identity-pools": ("identity_pool.json", "pool"),
 }
 # Status codes the real API answers (recorded 2026-12-07, hack/campaign/record-proxy.py), where they are not 201 / 204
-POST_STATUS = {"identity-providers": 200, "identity-pools": 200, "api-keys": 202}
+POST_STATUS = {"identity-providers": 200, "identity-pools": 200, "api-keys": 202, "clusters": 202}
 DELETE_STATUS = {"identity-providers": 200, "identity-pools": 200, "role-bindings": 200}
 # The real API answers 403, not 404, for API keys and role bindings that do not exist (any more)
 FORBIDDEN_WHEN_MISSING = ("api-keys", "role-bindings")
@@ -172,7 +172,7 @@ class H(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(n) or b"{}")
 
     def _notfound(self):
-        self._send(404, {"errors": [{"id": "x", "status": "404", "code": "not_found", "detail": "not found"}]})
+        self._send(404, {"errors": [{"id": "x", "status": "404", "code": "resource_not_found", "detail": "Resource Not Found", "source": {}}]})
 
     def _kafka(self, body=None):
         """Kafka REST API v3 for topics and ACLs; returns False for other paths."""
@@ -340,7 +340,7 @@ class H(BaseHTTPRequestHandler):
                     sid = rid("lsrc")
                     STORE[sr + (sid,)] = {"api_version": "srcm/v3", "kind": "Cluster", "id": sid,
                                           "metadata": {"resource_name": "crn://confluent.cloud/organization=mock/environment=%s/schema-registry=%s" % (env, sid)},
-                                          "spec": {"environment": {"id": env}, "package": "ESSENTIALS", "http_endpoint": BASE},
+                                          "spec": {"environment": {"id": env}, "package": "ESSENTIALS", "http_endpoint": BASE, "cloud": "AWS", "region": "us-east-2", "display_name": "Default"},
                                           "status": {"phase": "PROVISIONED"}}
         self._send(POST_STATUS.get(p[-1], 201), {k: v for k, v in obj.items() if k != "_born"})
 
