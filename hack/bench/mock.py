@@ -224,6 +224,10 @@ class H(BaseHTTPRequestHandler):
                     else:
                         t["configs"][c["name"]] = c.get("value")
                 return self._send(204) or True
+            if rest[2] == "configs" and len(rest) == 4:
+                if rest[3] not in t["configs"]:
+                    return self._send(404, {"error_code": 40400, "message": "Config %s not found." % rest[3]}) or True
+                return self._send(200, config_json(cid, name, rest[3], t["configs"][rest[3]])) or True
             if rest[2] == "configs":
                 return self._send(200, {"kind": "KafkaTopicConfigList", "metadata": {"self": BASE + self.path, "next": None},
                                         "data": [config_json(cid, name, k, v) for k, v in t["configs"].items()]}) or True
@@ -316,6 +320,10 @@ class H(BaseHTTPRequestHandler):
             if p[-1] == "clusters":
                 obj["_born"] = time.time()
             if p[-1] == "api-keys":
+                # the provider sends only id and kind of the resource; the API fills in the rest from the id
+                rid_ = (body.get("spec", {}).get("resource") or {}).get("id", "")
+                if rid_.startswith("lsrc-"):
+                    obj["spec"]["resource"].update({"api_version": "srcm/v2", "related": "%s/srcm/v2/clusters/%s" % (BASE, rid_)})
                 obj["spec"]["secret"] = "".join(random.choice(string.ascii_letters + string.digits) for _ in range(64))
         else:
             obj = dict(body)
@@ -331,6 +339,7 @@ class H(BaseHTTPRequestHandler):
                 if not any(k[:-1] == sr and v.get("spec", {}).get("environment", {}).get("id") == env for k, v in STORE.items()):
                     sid = rid("lsrc")
                     STORE[sr + (sid,)] = {"api_version": "srcm/v3", "kind": "Cluster", "id": sid,
+                                          "metadata": {"resource_name": "crn://confluent.cloud/organization=mock/environment=%s/schema-registry=%s" % (env, sid)},
                                           "spec": {"environment": {"id": env}, "package": "ESSENTIALS", "http_endpoint": BASE},
                                           "status": {"phase": "PROVISIONED"}}
         self._send(POST_STATUS.get(p[-1], 201), {k: v for k, v in obj.items() if k != "_born"})

@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+# Block 2 of the test campaign: Basic Kafka cluster, KafkaTopic, KafkaACL, Schema, and the API keys and
+# role bindings they need. THIS ONE COSTS MONEY: a Kafka cluster is billed per hour while it exists, and the
+# Schema Registry belongs to the environment. Run it for one scope at a time, the cluster lives only as long
+# as the run (about 15 to 40 minutes, the cluster is the slow part).
+#
+#   CLUSTER_PRICE_PER_HOUR=<usd>   required: the price of a Basic cluster per hour, from the official price page.
+#                                  The script refuses to start without it and prints the estimate.
+#   MAX_COST=<usd>                 default 2: refuses to start if the estimate for one scope is higher
+#   CLOUD / REGION                 default AWS / us-east-2 (as in examples/*/getting-started)
+#   REST_ENDPOINT_OVERRIDE=<url>   rehearsal against hack/bench/mock.py only: use this as the Kafka REST endpoint
+#
+# Usage: block2.sh [cluster|namespaced|both]    (default cluster)
+# Needs what block1.sh needs, plus the provider running (run-provider.sh start). The Kafka and Schema Registry
+# keys are read from the connection secrets of the APIKey resources into shell variables, never printed.
+# Whatever happens (error, Ctrl-C), the script runs cleanup.sh at the end, which deletes everything labelled
+# pc-campaign=true and lists orphans. If that fails, delete the cluster in the Confluent console by hand.
+set -uo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd); . "$HERE/lib.sh"; need_creds
+: "${CLUSTER_PRICE_PER_HOUR:?set CLUSTER_PRICE_PER_HOUR to the hourly price of a Basic cluster (official price page); 0 only for the mock}"
+SCOPES=${1:-cluster}; [ "$SCOPES" = both ] && SCOPES="cluster namespaced"
+CLOUD=${CLOUD:-AWS}; REGION=${REGION:-us-east-2}; MAX_COST=${MAX_COST:-2}
+TIMEOUT=${BLOCK_TIMEOUT:-300}; CL_TIMEOUT=${CLUSTER_TIMEOUT:-1800}; SR_TIMEOUT=${SR_TIMEOUT:-900}
+EST=$(awk -v p="$CLUSTER_PRICE_PER_HOUR" -v n="$(wc -w <<<"$SCOPES")" 'BEGIN{printf "%.2f", p*n*0.75}')   # 45 minutes per scope
+log "estimated cluster cost for this run: $EST USD ($CLUSTER_PRICE_PER_HOUR USD/h, 45 min per scope, $SCOPES)"
+awk -v e="$EST" -v m="$MAX_COST" 'BEGIN{exit !(e>m)}' && { echo "estimate above MAX_COST ($MAX_COST USD), refusing" >&2; exit 2; }
+OUT=$HERE/results/block2-$(date +%Y%m%d-%H%M%S).md; mkdir -p "$HERE/results"
+FAILED=0
+printf '| Resource | Scope | Check | Result | Note |\n|---|---|---|---|---|\n' > "$OUT"
+res() { printf '| %s | %s | %s | %s | %s |\n' "$1" "$2" "$3" "$4" "${5:-}" >> "$OUT"; log "$4  $1 ($2) $3 ${5:-}"; [ "$4" != FAIL ] || FAILED=1; }
+CLEANED=0
+finish() { [ $CLEANED = 1 ] && return; CLEANED=1; log "=== cleanup ==="
+  if "$HERE/cleanup.sh"; then res all - Cleanup PASS "no orphans in Confluent"
+  else res all - Cleanup FAIL "orphans or leftovers: DELETE THE CLUSTER IN THE CONSOLE IF IT IS STILL THERE"; FAILED=1; fi
+  log "table: $OUT"; [ $FAILED = 0 ] && log "BLOCK 2: ALL PASS" || log "BLOCK 2: FAILURES, see $OUT"; }
+trap 'finish; exit $FAILED' EXIT; trap 'exit 130' INT TERM
+
+ORG=${CONFLUENT_ORG_ID:-$(api GET /org/v2/organizations 2>/dev/null | jq -r '.data[0].id // empty')}
+[ -n "$ORG" ] || { echo "organization id unknown: export CONFLUENT_ORG_ID" >&2; exit 1; }
+
+# --- Kafka REST / Schema Registry calls with a key read from a connection secret ---------------------------
+KKEY= KSEC=
+use_key() { # use_key SCOPE SECRETNAME : load api_key_id and api_key_secret into shell variables
+  local ns=(); [ "$1" = cluster ] && ns=(-n crossplane-system) || ns=(-n campaign)
+  KKEY=$($KCTL "${ns[@]}" get secret "$2" -o jsonpath='{.data.api_key_id}' 2>/dev/null | base64 -d)
+  KSEC=$($KCTL "${ns[@]}" get secret "$2" -o jsonpath='{.data.api_key_secret}' 2>/dev/null | base64 -d)
+  [ -n "$KKEY" ] && [ -n "$KSEC" ]; }
+kapi() { # kapi METHOD URL [JSON]: like api(), for the Kafka REST and Schema Registry endpoints
+  local out code
+  out=$(printf 'user = "%s:%s"\n' "$KKEY" "$KSEC" | curl -sS -K - -X "$1" -H 'Content-Type: application/json' ${3:+-d "$3"} -w '\n%{http_code}' "$2") || return 1
+  code=${out##*$'\n'}; out=${out%$'\n'*}
+  case $code in 2*) printf '%s' "$out"; return 0;; 404) return 44;; 403) return 43;;
+    *) printf 'REST %s -> HTTP %s: %s\n' "$1" "$code" "$(printf '%s' "$out" | head -c 200)" >&2; return 1;; esac; }
+
+# --- manifests ----------------------------------------------------------------------------------------------
+SCOPE= SFX=
+nm() { echo "$PREFIX-b2-$1-$SFX"; }
+head_of() { # head_of KIND NAME
+  if [ "$SCOPE" = cluster ]; then printf 'apiVersion: confluent.crossplane.io/v1alpha1\nkind: %s\nmetadata:\n  name: %s\n  labels: {pc-campaign: "true"}\nspec:\n' "$1" "$2"
+  else printf 'apiVersion: confluent.m.crossplane.io/v1alpha1\nkind: %s\nmetadata:\n  name: %s\n  namespace: campaign\n  labels: {pc-campaign: "true"}\nspec:\n  providerConfigRef: {kind: ProviderConfig, name: campaign}\n' "$1" "$2"; fi; }
+secret_ref() { [ "$SCOPE" = cluster ] && printf '  writeConnectionSecretToRef: {namespace: crossplane-system, name: %s}\n' "$1" || printf '  writeConnectionSecretToRef: {name: %s}\n' "$1"; }
+creds() { local n=; [ "$SCOPE" = cluster ] && n=', namespace: crossplane-system'
+  printf '    credentials:\n      - keySecretRef: {name: %s, key: api_key_id%s}\n        secretSecretRef: {name: %s, key: api_key_secret%s}\n' "$1" "$n" "$1" "$n"; }
+mf() { # mf WHAT [ARGS]
+  case $1 in
+    env) head_of Environment "$(nm env)"; printf '  forProvider:\n    displayName: %s\n    streamGovernance:\n      - package: ESSENTIALS\n' "$(nm env)" ;;
+    sa) head_of ServiceAccount "$(nm sa)"; printf '  forProvider:\n    displayName: %s\n    description: Administers the cluster of the campaign\n' "$(nm sa)" ;;
+    cluster) head_of Cluster "$(nm cluster)"
+      printf '  forProvider:\n    displayName: %s\n    availability: SINGLE_ZONE\n    cloud: %s\n    region: %s\n    basic:\n      - {}\n    environment:\n      - idRef: {name: %s}\n' "$(nm cluster)" "$CLOUD" "$REGION" "$(nm env)" ;;
+    rb-kafka) head_of RoleBinding "$(nm rb-kafka)"; printf '  forProvider:\n    roleName: CloudClusterAdmin\n    crnPattern: %s\n    principalRef: {name: %s}\n' "$2" "$(nm sa)" ;;
+    key-kafka) head_of APIKey "$(nm key-kafka)"
+      printf '  forProvider:\n    displayName: %s\n    owner:\n      - {apiVersion: iam/v2, kind: ServiceAccount, idRef: {name: %s}}\n    managedResource:\n      - apiVersion: cmk/v2\n        kind: Cluster\n        idRef: {name: %s}\n        environment:\n          - idRef: {name: %s}\n' "$(nm key-kafka)" "$(nm sa)" "$(nm cluster)" "$(nm env)"
+      secret_ref "$(nm key-kafka)" ;;
+    topic) head_of KafkaTopic "$(nm topic)"
+      printf '  forProvider:\n    topicName: %s\n    partitionsCount: 1\n    kafkaCluster:\n      - idRef: {name: %s}\n    restEndpoint: %s\n' "$(nm topic)" "$(nm cluster)" "$2"; creds "$(nm key-kafka)" ;;
+    acl) head_of KafkaACL "$(nm acl)"
+      printf '  forProvider:\n    kafkaCluster:\n      - idRef: {name: %s}\n    restEndpoint: %s\n    resourceType: TOPIC\n    resourceName: %s\n    patternType: LITERAL\n    operation: READ\n    permission: ALLOW\n    host: "*"\n    principalRef: {name: %s}\n' "$(nm cluster)" "$2" "$(nm topic)" "$(nm sa)"; creds "$(nm key-kafka)" ;;
+    rb-sr) head_of RoleBinding "$(nm rb-sr)"; printf '  forProvider:\n    roleName: ResourceOwner\n    crnPattern: %s\n    principalRef: {name: %s}\n' "$2" "$(nm sa)" ;;
+    key-sr) head_of APIKey "$(nm key-sr)"
+      printf '  forProvider:\n    displayName: %s\n    owner:\n      - {apiVersion: iam/v2, kind: ServiceAccount, idRef: {name: %s}}\n    managedResource:\n      - apiVersion: srcm/v2\n        kind: Cluster\n        id: %s\n        environment:\n          - idRef: {name: %s}\n' "$(nm key-sr)" "$(nm sa)" "$2" "$(nm env)"
+      secret_ref "$(nm key-sr)" ;;
+    schema) head_of Schema "$(nm schema)"
+      printf '  forProvider:\n    subjectName: %s-value\n    format: AVRO\n    schema: |\n      %s\n    schemaRegistryCluster:\n      - id: %s\n    restEndpoint: %s\n' "$(nm schema)" "$4" "$2" "$3"; creds "$(nm key-sr)" ;;
+  esac; }
+
+# --- helpers --------------------------------------------------------------------------------------------------
+kindof() { case $1 in env) echo Environment;; sa) echo ServiceAccount;; cluster) echo Cluster;; rb-*) echo RoleBinding;; key-*) echo APIKey;; topic) echo KafkaTopic;; acl) echo KafkaACL;; schema) echo Schema;; esac; }
+crd() { if [ "$SCOPE" = cluster ]; then crds_of "$1" | grep -v '\.m\.crossplane\.io$' | head -1; else crds_of "$1" | grep '\.m\.crossplane\.io$' | head -1; fi; }
+mr() { local n; n=$(crd "$(kindof "$1")"); if [ "$SCOPE" = cluster ]; then echo "$n/$(nm "${2:-$1}")"; else echo "-n campaign $n/$(nm "${2:-$1}")"; fi; }
+kget() { $KCTL get $(mr "$1") -o jsonpath="$2" 2>/dev/null; }          # kget WHAT JSONPATH
+ext() { kget "$1" '{.metadata.annotations.crossplane\.io/external-name}'; }
+ready() { [ "$(kget "$1" '{.status.conditions[?(@.type=="Ready")].status}')" = True ] && [ "$(kget "$1" '{.status.conditions[?(@.type=="Synced")].status}')" = True ]; }
+apply() { local w; for w in "$@"; do mf $w | $KCTL apply -f - >/dev/null; done; }   # word splitting on purpose: "rb-kafka CRN"
+wait_ready() { # wait_ready WHAT TIMEOUT RESOURCE_LABEL
+  if wait_for "$2" ready "$1"; then res "$3" "$SCOPE" Create PASS; return 0
+  else res "$3" "$SCOPE" Create FAIL "not Ready/Synced after ${2}s: $(kget "$1" '{.status.conditions[?(@.type=="Synced")].message}' | cut -c1-200)"; return 1; fi; }
+gone() { ! $KCTL get $(mr "$1") >/dev/null 2>&1; }
+delete_mr() { # delete_mr WHAT LABEL TIMEOUT
+  $KCTL delete $(mr "$1") --wait=false >/dev/null 2>&1
+  if wait_for "$3" gone "$1"; then return 0; else res "$2" "$SCOPE" Delete FAIL "MR still there after ${3}s"; return 1; fi; }
+
+run_scope() {
+  SCOPE=$1; SFX=$([ "$1" = cluster ] && echo cs || echo ns)
+  local ENV_ID CID REST CRN SR SRID SRREST SRCRN t_cluster topic="$(nm topic)" subj="$(nm schema)-value" ok=1
+  local SCHEMA1='{"type": "record", "name": "Order", "fields": [{"name": "id", "type": "string"}]}'
+  local SCHEMA2='{"type": "record", "name": "Order", "fields": [{"name": "id", "type": "string"}, {"name": "note", "type": ["null", "string"], "default": null}]}'
+  log "=== scope: $SCOPE ==="
+  [ "$SCOPE" = namespaced ] && { $KCTL get ns campaign >/dev/null 2>&1 || { echo "run setup-credentials.sh first" >&2; return 1; }; }
+
+  # --- environment, service account, cluster
+  apply env sa cluster; t_cluster=$SECONDS
+  wait_ready env "$TIMEOUT" Environment; wait_ready sa "$TIMEOUT" ServiceAccount
+  if ! wait_ready cluster "$CL_TIMEOUT" "Cluster (Basic)"; then ok=0; fi
+  ENV_ID=$(ext env); CID=$(ext cluster)
+  REST=${REST_ENDPOINT_OVERRIDE:-$(kget cluster '{.status.atProvider.restEndpoint}')}; CRN=$(kget cluster '{.status.atProvider.rbacCrn}')
+  [ -n "$CID" ] && [ -n "$REST" ] && [ -n "$CRN" ] || { res Cluster "$SCOPE" Observe FAIL "id, restEndpoint or rbacCrn missing in status"; ok=0; }
+  if [ $ok = 1 ]; then
+    [ "$(api GET "/cmk/v2/clusters/$CID?environment=$ENV_ID" | jq -r '.spec.display_name')" = "$(nm cluster)" ] && res Cluster "$SCOPE" Observe PASS || res Cluster "$SCOPE" Observe FAIL "name in the API differs"
+    # --- Kafka admin key and role binding
+    apply "rb-kafka $CRN" key-kafka
+    wait_ready rb-kafka "$TIMEOUT" RoleBinding; wait_ready key-kafka "$TIMEOUT" "APIKey (Kafka)" || ok=0
+  fi
+  # --- topic and ACL
+  if [ $ok = 1 ] && use_key "$SCOPE" "$(nm key-kafka)"; then
+    apply "topic $REST" "acl $REST"
+    wait_ready topic "$TIMEOUT" KafkaTopic; wait_ready acl "$TIMEOUT" KafkaACL
+    [ "$(kapi GET "$REST/kafka/v3/clusters/$CID/topics/$topic" | jq -r .partitions_count)" = 1 ] && res KafkaTopic "$SCOPE" Observe PASS || res KafkaTopic "$SCOPE" Observe FAIL "topic missing or partitions differ in Kafka"
+    local sa_id; sa_id=$(ext sa)
+    [ "$(kapi GET "$REST/kafka/v3/clusters/$CID/acls?resource_type=TOPIC&resource_name=$topic&principal=User:$sa_id" | jq '.data|length')" -ge 1 ] 2>/dev/null \
+      && res KafkaACL "$SCOPE" Observe PASS || res KafkaACL "$SCOPE" Observe FAIL "ACL not found in Kafka"
+    [ -n "$(kget topic '{.spec.forProvider.kafkaCluster[0].id}')" ] && res KafkaTopic "$SCOPE" References PASS || res KafkaTopic "$SCOPE" References FAIL "kafkaCluster.id not resolved"
+    [ -n "$(kget acl '{.spec.forProvider.principal}')" ] && [ -n "$(kget acl '{.spec.forProvider.kafkaCluster[0].id}')" ] && res KafkaACL "$SCOPE" References PASS || res KafkaACL "$SCOPE" References FAIL "principal or kafkaCluster not resolved"
+    [ -n "$(kget key-kafka '{.spec.forProvider.managedResource[0].id}')" ] && [ -n "$(kget key-kafka '{.spec.forProvider.owner[0].id}')" ] && [ -n "$(kget rb-kafka '{.spec.forProvider.principal}')" ] \
+      && res APIKey "$SCOPE" References PASS "Kafka key" || res APIKey "$SCOPE" References FAIL "owner or managedResource not resolved"
+    $KCTL patch $(mr topic) --type=merge -p '{"spec":{"forProvider":{"partitionsCount":2,"config":{"retention.ms":"86400000"}}}}' >/dev/null
+    topic_updated() { [ "$(kapi GET "$REST/kafka/v3/clusters/$CID/topics/$topic" | jq -r .partitions_count)" = 2 ] \
+      && [ "$(kapi GET "$REST/kafka/v3/clusters/$CID/topics/$topic/configs/retention.ms" | jq -r .value)" = 86400000 ]; }
+    wait_for 180 topic_updated && res KafkaTopic "$SCOPE" Update PASS "2 partitions, retention.ms 86400000" || res KafkaTopic "$SCOPE" Update FAIL "not applied in Kafka"
+    res KafkaACL "$SCOPE" Update SKIP "ACL fields cannot be changed in place"
+    # import: a topic created through the REST API is adopted unchanged
+    local itopic="$PREFIX-b2-import-$SFX"
+    kapi POST "$REST/kafka/v3/clusters/$CID/topics" "{\"topic_name\":\"$itopic\",\"partitions_count\":1}" >/dev/null || res KafkaTopic "$SCOPE" Import FAIL "could not create the topic through the REST API"
+    { mf topic "$REST" | sed -e "s/^  name: .*/  name: $itopic/" -e "s/topicName: .*/topicName: $itopic/" -e "s#^  labels:#  annotations: {crossplane.io/external-name: $CID/$itopic}\n  labels:#"; } | $KCTL apply -f - >/dev/null
+    local ires; ires=$(crd KafkaTopic); local itarget; itarget=$([ "$SCOPE" = cluster ] && echo "$ires/$itopic" || echo "-n campaign $ires/$itopic")
+    imp_ok() { [ "$($KCTL get $itarget -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
+    if wait_for "$TIMEOUT" imp_ok && [ "$(kapi GET "$REST/kafka/v3/clusters/$CID/topics/$itopic" | jq -r .partitions_count)" = 1 ]; then res KafkaTopic "$SCOPE" Import PASS; else res KafkaTopic "$SCOPE" Import FAIL "not adopted or changed"; fi
+    $KCTL delete $itarget --wait=false >/dev/null 2>&1
+    wait_for "$TIMEOUT" eval "! $KCTL get $itarget >/dev/null 2>&1" || res KafkaTopic "$SCOPE" "Delete (imported)" FAIL "MR still there"
+    kapi GET "$REST/kafka/v3/clusters/$CID/topics/$itopic" >/dev/null; [ $? = 44 ] && res KafkaTopic "$SCOPE" "Delete (imported)" PASS || res KafkaTopic "$SCOPE" "Delete (imported)" FAIL "topic still in Kafka"
+  elif [ $ok = 1 ]; then res KafkaTopic "$SCOPE" Create FAIL "Kafka key not readable from its connection secret"; fi
+
+  # --- Schema Registry: belongs to the environment, may take a while after the first cluster
+  if [ $ok = 1 ]; then
+    sr_there() { SR=$(list_all "/srcm/v3/clusters?environment=$ENV_ID" | head -1); [ -n "$SR" ]; }
+    if wait_for "$SR_TIMEOUT" sr_there; then
+      SRID=$(jq -r .id <<<"$SR"); SRREST=$(jq -r '.spec.http_endpoint' <<<"$SR"); SRCRN=$(jq -r '.metadata.resource_name' <<<"$SR")
+      apply "rb-sr $SRCRN/subject=*" "key-sr $SRID"; wait_ready rb-sr "$TIMEOUT" "RoleBinding (SR)"; wait_ready key-sr "$TIMEOUT" "APIKey (SR)"
+      if use_key "$SCOPE" "$(nm key-sr)"; then
+        mf schema "$SRID" "$SRREST" "$SCHEMA1" | $KCTL apply -f - >/dev/null
+        wait_ready schema "$TIMEOUT" Schema
+        [ "$(kapi GET "$SRREST/subjects/$subj/versions/latest" | jq -r .version)" = 1 ] && res Schema "$SCOPE" Observe PASS || res Schema "$SCOPE" Observe FAIL "subject or version 1 missing in the Schema Registry"
+        [ -n "$(kget schema '{.spec.forProvider.schemaRegistryCluster[0].id}')" ] && res Schema "$SCOPE" References PASS "SR id is given, not referenced" || res Schema "$SCOPE" References FAIL
+        mf schema "$SRID" "$SRREST" "$SCHEMA2" | $KCTL apply -f - >/dev/null
+        schema_v2() { [ "$(kapi GET "$SRREST/subjects/$subj/versions/latest" | jq -r .version)" = 2 ]; }
+        wait_for 180 schema_v2 && res Schema "$SCOPE" Update PASS "version 2" || res Schema "$SCOPE" Update FAIL "version 2 not registered"
+        res Schema "$SCOPE" Import SKIP "import id of a schema not verified"
+        delete_mr schema Schema "$TIMEOUT" && { v=$(kapi GET "$SRREST/subjects/$subj/versions/latest" | jq -r .version 2>/dev/null)
+          [ "$v" = 1 ] || [ -z "$v" ] && res Schema "$SCOPE" Delete PASS "latest version removed (now: ${v:-none}); older versions stay, as in the Terraform provider" || res Schema "$SCOPE" Delete FAIL "latest version is still $v"; }
+      else res Schema "$SCOPE" Create FAIL "SR key not readable from its connection secret"; fi
+      delete_mr key-sr "APIKey (SR)" "$TIMEOUT"; delete_mr rb-sr "RoleBinding (SR)" "$TIMEOUT"
+    else res Schema "$SCOPE" Create SKIP "no Schema Registry in the environment after ${SR_TIMEOUT}s"; fi
+  fi
+
+  # --- delete: dependants first, then the cluster, the cost counter stops there
+  delete_mr acl KafkaACL "$TIMEOUT" && { [ -z "$CID" ] || [ "$(kapi GET "$REST/kafka/v3/clusters/$CID/acls?resource_type=TOPIC&resource_name=$topic" | jq '.data|length' 2>/dev/null)" = 0 ] && res KafkaACL "$SCOPE" Delete PASS || res KafkaACL "$SCOPE" Delete FAIL "ACL still in Kafka"; }
+  delete_mr topic KafkaTopic "$TIMEOUT" && { kapi GET "$REST/kafka/v3/clusters/$CID/topics/$topic" >/dev/null; [ $? = 44 ] && res KafkaTopic "$SCOPE" Delete PASS || res KafkaTopic "$SCOPE" Delete FAIL "topic still in Kafka"; }
+  delete_mr key-kafka "APIKey (Kafka)" "$TIMEOUT" && res APIKey "$SCOPE" Delete PASS "Kafka key"
+  delete_mr rb-kafka RoleBinding "$TIMEOUT" && res RoleBinding "$SCOPE" Delete PASS
+  if delete_mr cluster "Cluster (Basic)" "$CL_TIMEOUT"; then
+    [ -z "$CID" ] && res Cluster "$SCOPE" Delete PASS "never created" || { api GET "/cmk/v2/clusters/$CID?environment=$ENV_ID" >/dev/null; [ $? = 44 ] && res Cluster "$SCOPE" Delete PASS || res Cluster "$SCOPE" Delete FAIL "cluster still in Confluent"; }
+  fi
+  log "cluster lived about $(( (SECONDS - t_cluster) / 60 )) minutes, estimated cost $(awk -v p="$CLUSTER_PRICE_PER_HOUR" -v s=$((SECONDS - t_cluster)) 'BEGIN{printf "%.2f", p*s/3600}') USD"
+  delete_mr sa ServiceAccount "$TIMEOUT" && res ServiceAccount "$SCOPE" Delete PASS
+  delete_mr env Environment "$TIMEOUT" && { api GET "/org/v2/environments/$ENV_ID" >/dev/null; [ $? = 44 ] && res Environment "$SCOPE" Delete PASS "with its Schema Registry" || res Environment "$SCOPE" Delete FAIL "environment still in Confluent"; }
+}
+
+for s in $SCOPES; do run_scope "$s"; done
+exit $FAILED
