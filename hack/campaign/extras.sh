@@ -10,14 +10,15 @@
 #               is Ready and Confluent holds exactly ONE environment with that name
 #   selector    RoleBinding.principalSelector.matchLabels finds the ServiceAccount by label (namespaced scope);
 #               a selector that matches nothing leaves the MR not Ready and creates nothing
+#   restart-sa  like restart, for a ServiceAccount (the adoption works for more than one kind)
 #   noterraform no process named terraform among the provider process and its children, while it works
 #
-# Usage: extras.sh [isolation|rotation|selector|drain|restart|noterraform|all]   (default all)
+# Usage: extras.sh [isolation|rotation|selector|drain|restart|restart-sa|noterraform|all]   (default all)
 # Needs what block1.sh needs and the provider running as a host process (run-provider.sh start).
 # Always ends with cleanup.sh. Writes results/extras-<time>.md.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); . "$HERE/lib.sh"; need_creds
-WHAT=${1:-all}; [ "$WHAT" = all ] && WHAT="isolation rotation selector drain restart noterraform"
+WHAT=${1:-all}; [ "$WHAT" = all ] && WHAT="isolation rotation selector drain restart restart-sa noterraform"
 TIMEOUT=${BLOCK_TIMEOUT:-300}; PIDF=${PC_STATE:-$HOME/.local/state/pc-campaign}/provider.pid
 OUT=$HERE/results/extras-$(date +%Y%m%d-%H%M%S).md; mkdir -p "$HERE/results"; FAILED=0
 printf '| Test | Result | Note |\n|---|---|---|\n' > "$OUT"
@@ -27,6 +28,7 @@ ENVCRD=$(crds_of Environment | grep '\.m\.crossplane\.io$' | head -1)
 [ -n "$ENVCRD" ] || { echo "namespaced Environment CRD missing" >&2; exit 1; }
 env_mf() { # env_mf NAMESPACE NAME PROVIDERCONFIG
   printf 'apiVersion: confluent.m.crossplane.io/v1alpha1\nkind: Environment\nmetadata:\n  name: %s\n  namespace: %s\n  labels: {pc-campaign: "true"}\nspec:\n  providerConfigRef: {kind: ProviderConfig, name: %s}\n  forProvider:\n    displayName: %s\n' "$2" "$1" "$3" "$2"; }
+head_m() { printf 'apiVersion: confluent.m.crossplane.io/v1alpha1\nkind: %s\nmetadata:\n  name: %s\n  namespace: campaign\n  labels: {pc-campaign: "true", %s}\nspec:\n  providerConfigRef: {kind: ProviderConfig, name: campaign}\n  forProvider:\n' "$1" "$2" "${3:-pc-campaign-x: \"1\"}"; }
 cond() { $KCTL -n "$1" get "$ENVCRD/$2" -o jsonpath="{.status.conditions[?(@.type==\"$3\")]$4}" 2>/dev/null; }
 is_ready() { [ "$(cond "$1" "$2" Ready .status)" = True ]; }
 count_env() { list_all /org/v2/environments | jq -r --arg n "$1" 'select(.display_name==$n)|.id' | wc -l; }
@@ -77,7 +79,6 @@ fi
 if [[ " $WHAT " == *" selector "* ]]; then
   log "=== selector (matchLabels) ==="
   SACRD=$(crds_of ServiceAccount | grep '\.m\.crossplane\.io$' | head -1); RBCRD=$(crds_of RoleBinding | grep '\.m\.crossplane\.io$' | head -1)
-  head_m() { printf 'apiVersion: confluent.m.crossplane.io/v1alpha1\nkind: %s\nmetadata:\n  name: %s\n  namespace: campaign\n  labels: {pc-campaign: "true", %s}\nspec:\n  providerConfigRef: {kind: ProviderConfig, name: campaign}\n  forProvider:\n' "$1" "$2" "${3:-pc-campaign-x: \"1\"}"; }
   { head_m ServiceAccount pc-campaign-selsa 'pc-campaign-sel: "target"'; printf '    displayName: pc-campaign-selsa\n    description: selector test\n'; } | $KCTL apply -f - >/dev/null
   env_mf campaign pc-campaign-selenv campaign | $KCTL apply -f - >/dev/null
   if wait_for "$TIMEOUT" eval 'is_ready campaign pc-campaign-selenv && [ "$($KCTL -n campaign get $SACRD/pc-campaign-selsa -o jsonpath="{.status.conditions[?(@.type==\"Ready\")].status}")" = True ]'; then
@@ -138,6 +139,22 @@ if [[ " $WHAT " == *" restart "* ]]; then
   fi
   $KCTL -n campaign delete "$ENVCRD/pc-campaign-rst" --wait=false >/dev/null 2>&1
   wait_for "$TIMEOUT" eval '! $KCTL -n campaign get "$ENVCRD/pc-campaign-rst" >/dev/null 2>&1'
+fi
+
+if [[ " $WHAT " == *" restart-sa "* ]]; then
+  log "=== restart during reconcile (ServiceAccount) ==="
+  SACRD=$(crds_of ServiceAccount | grep '\.m\.crossplane\.io$' | head -1)
+  count_sa() { list_all /iam/v2/service-accounts | jq -r --arg n "$1" 'select(.display_name==$n)|.id' | wc -l; }
+  { head_m ServiceAccount pc-campaign-rsa; printf '    displayName: pc-campaign-rsa\n    description: restart test\n'; } | $KCTL apply -f - >/dev/null
+  sleep "${RESTART_AFTER:-1}"; kill -9 "$(cat "$PIDF")" 2>/dev/null; rm -f "$PIDF"; log "provider killed (kill -9)"
+  sleep 3; "$HERE/run-provider.sh" start >/dev/null
+  sa_ready() { [ "$($KCTL -n campaign get "$SACRD/pc-campaign-rsa" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
+  if wait_for "$TIMEOUT" sa_ready; then
+    n=$(count_sa pc-campaign-rsa)
+    [ "$n" = 1 ] && res "restart-sa: MR Ready after a kill during Create, exactly one service account in Confluent" PASS || res "restart-sa: after a kill during Create" FAIL "$n service accounts named pc-campaign-rsa (expected 1)"
+  else res "restart-sa: MR Ready after a kill during Create" FAIL "not Ready after ${TIMEOUT}s: $($KCTL -n campaign get "$SACRD/pc-campaign-rsa" -o jsonpath='{.status.conditions[?(@.type=="Synced")].message}' | cut -c1-400)"; fi
+  $KCTL -n campaign delete "$SACRD/pc-campaign-rsa" --wait=false >/dev/null 2>&1
+  wait_for "$TIMEOUT" eval '! $KCTL -n campaign get "$SACRD/pc-campaign-rsa" >/dev/null 2>&1'
 fi
 
 if [[ " $WHAT " == *" noterraform "* ]] && [ "${NT:-}" != done ]; then
