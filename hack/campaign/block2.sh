@@ -178,7 +178,7 @@ run_scope() {
     sleep "${RESTART_AFTER:-1}"; kill -9 "$(cat "$PIDF")" 2>/dev/null; rm -f "$PIDF"; log "provider killed (kill -9)"
     sleep 3; "$HERE/run-provider.sh" start >/dev/null
     why() { $KCTL get $1 -o jsonpath='{range .status.conditions[*]}{.type}={.status}/{.reason} {.message}; {end} external-name={.metadata.annotations.crossplane\.io/external-name}' 2>/dev/null | cut -c1-420; }
-    rt_ready() { [ "$($KCTL get $1 -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
+    rt_ready() { [ "$($KCTL get "$@" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
     if wait_for "$TIMEOUT" rt_ready $ttarget; then
       kapi GET "$REST/kafka/v3/clusters/$CID/topics/$rt" >/dev/null && res KafkaTopic "$SCOPE" "Restart during Create" PASS "Ready, topic exists once" || res KafkaTopic "$SCOPE" "Restart during Create" FAIL "Ready but the topic is not in Kafka"
     else res KafkaTopic "$SCOPE" "Restart during Create" FAIL "not Ready after ${TIMEOUT}s: $(why "$ttarget")"; fi
