@@ -332,6 +332,10 @@ class H(BaseHTTPRequestHandler):
             obj = dict(body)
             obj["id"] = oid
         with LOCK:
+            if p[-1] == "environments" and any(k[:-1] == p and v.get("display_name") == obj.get("display_name") for k, v in STORE.items()):
+                # the real API: 409 "Environment name is already in use"
+                self._send(409, {"errors": [{"id": "x", "status": "409", "code": "resource_already_exists", "detail": "account service: could not create account: Environment name is already in use"}]})
+                return
             STORE[p + (oid,)] = obj
             # Like the real API, the first Kafka cluster in an environment with
             # Stream Governance gets a Schema Registry cluster. The Terraform
