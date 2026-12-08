@@ -349,6 +349,8 @@ class H(BaseHTTPRequestHandler):
                                           "metadata": {"resource_name": "crn://confluent.cloud/organization=mock/environment=%s/schema-registry=%s" % (env, sid)},
                                           "spec": {"environment": {"id": env}, "package": "ESSENTIALS", "http_endpoint": BASE, "cloud": "AWS", "region": "us-east-2", "display_name": "Default"},
                                           "status": {"phase": "PROVISIONED"}}
+        if p[-1] == "environments" and os.environ.get("MOCK_CREATE_DELAY"):
+            time.sleep(float(os.environ["MOCK_CREATE_DELAY"]))   # the object exists, the answer is late: a kill in between loses the answer
         self._send(POST_STATUS.get(p[-1], 201), {k: v for k, v in obj.items() if k != "_born"})
 
     def do_GET(self):
