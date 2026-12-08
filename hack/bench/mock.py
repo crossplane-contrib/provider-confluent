@@ -56,6 +56,7 @@ OUTAGE_UNTIL = [0.0]  # GET /_admin/outage?s=60 makes every request fail with 50
 STORE = {}
 TOPICS = {}  # (cluster id, topic name) -> {"partitions_count": n, "configs": {name: value}}
 ACLS = {}  # cluster id -> list of ACL dicts
+BROKER_CONFIGS = {}  # cluster id -> {name: value}, the settings of a Dedicated cluster
 SUBJECTS = {}  # subject -> list of versions {"version", "id", "schema", "schemaType", "references", "deleted"}
 SCHEMA_IDS = [100000]
 ACL_FIELDS = ("resource_type", "resource_name", "pattern_type", "principal", "host", "operation", "permission")
@@ -197,6 +198,21 @@ class H(BaseHTTPRequestHandler):
                     return self._send(200, {"data": [acl_json(cid, a) for a in found]}) or True
                 return self._send(200, {"kind": "KafkaAclList", "metadata": {"self": BASE + self.path, "next": None},
                                         "data": [acl_json(cid, a) for a in found]}) or True
+            if rest[0] == "broker-configs:alter" and m == "POST":
+                for c in body.get("data") or []:
+                    BROKER_CONFIGS.setdefault(cid, {})[c["name"]] = c.get("value")
+                return self._send(204) or True
+            if rest[0] == "broker-configs" and len(rest) == 1 and m == "GET":
+                return self._send(200, {"kind": "KafkaClusterConfigList", "metadata": {"self": BASE + self.path, "next": None},
+                                        "data": [{"kind": "KafkaClusterConfig", "cluster_id": cid, "name": k, "value": v, "is_default": False,
+                                                  "is_read_only": False, "is_sensitive": False, "source": "DYNAMIC_BROKER_CONFIG"}
+                                                 for k, v in BROKER_CONFIGS.get(cid, {}).items()]}) or True
+            if rest[0] == "broker-configs" and len(rest) == 2 and m == "GET":
+                v = BROKER_CONFIGS.get(cid, {}).get(rest[1])
+                if v is None:
+                    return self._send(404, {"error_code": 40400, "message": "Config %s not found." % rest[1]}) or True
+                return self._send(200, {"kind": "KafkaClusterConfig", "cluster_id": cid, "name": rest[1], "value": v, "is_default": False,
+                                        "is_read_only": False, "is_sensitive": False, "source": "DYNAMIC_BROKER_CONFIG"}) or True
             if rest[0] != "topics":
                 return self._notfound() or True
             if len(rest) == 1:
@@ -382,6 +398,9 @@ class H(BaseHTTPRequestHandler):
                     obj["spec"].pop("secret", None)
                 if p[-2] == "clusters" and time.time() - obj.get("_born", 0) >= PROVISION_S:
                     obj["status"] = {"phase": "PROVISIONED"}
+                    cfg = obj.get("spec", {}).get("config", {})
+                    if cfg.get("kind") == "Dedicated":
+                        obj["status"]["cku"] = cfg.get("cku", 1)
                 return self._send(200, {k: v for k, v in obj.items() if k != "_born"})
             items = [{k2: v2 for k2, v2 in v.items() if k2 != "_born"} for k, v in STORE.items() if k[:-1] == p]
         if items or p[-1] in TEMPLATES:
