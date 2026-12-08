@@ -146,6 +146,7 @@ run_scope() {
     # import: a topic created through the REST API is adopted unchanged
     local itopic="$PREFIX-b2-import-$SFX"
     kapi POST "$REST/kafka/v3/clusters/$CID/topics" "{\"topic_name\":\"$itopic\",\"partitions_count\":1}" >/dev/null || res KafkaTopic "$SCOPE" Import FAIL "could not create the topic through the REST API"
+    local rt="$PREFIX-b2-rt-$SFX" ra="$PREFIX-b2-ra-$SFX"
     # The topic exists before its MR does: this is the state after an interrupted create, without a race
     [ "$(kraw POST "$REST/kafka/v3/clusters/$CID/topics" "{\"topic_name\":\"$rt\",\"partitions_count\":1}")" = 201 ] || log "WARN: could not pre-create topic $rt"
     { mf topic "$REST" | sed -e "s/^  name: .*/  name: $itopic/" -e "s/topicName: .*/topicName: $itopic/" -e "s#^  labels:#  annotations: {crossplane.io/external-name: $CID/$itopic}\n  labels:#"; } | $KCTL apply -f - >/dev/null
@@ -171,7 +172,7 @@ run_scope() {
     kraw DELETE "$REST/kafka/v3/clusters/$CID/acls?resource_type=TOPIC&resource_name=$dt&pattern_type=LITERAL&principal=User:$sa_id2&host=*&operation=DESCRIBE&permission=ALLOW" >/dev/null
     kraw DELETE "$REST/kafka/v3/clusters/$CID/topics/$dt" >/dev/null
     # the kill
-    local rt="$PREFIX-b2-rt-$SFX" ra="$PREFIX-b2-ra-$SFX" tres ares
+    local tres ares
     tres=$(crd KafkaTopic); ares=$(crd KafkaACL)
     local ttarget atarget; ttarget=$([ "$SCOPE" = cluster ] && echo "$tres/$rt" || echo "-n campaign $tres/$rt"); atarget=$([ "$SCOPE" = cluster ] && echo "$ares/$ra" || echo "-n campaign $ares/$ra")
     { mf topic "$REST" | sed -e "s/^  name: .*/  name: $rt/" -e "s/topicName: .*/topicName: $rt/"
@@ -195,6 +196,10 @@ run_scope() {
     if wait_for "$TIMEOUT" rt_ready $atarget; then
       n=$(kapi GET "$REST/kafka/v3/clusters/$CID/acls?resource_type=TOPIC&resource_name=$(nm topic)&principal=User:$sa_id2&operation=WRITE" | jq '.data|length')
       [ "$n" = 1 ] && res KafkaACL "$SCOPE" "Restart during Create" PASS "Ready, one ACL" || res KafkaACL "$SCOPE" "Restart during Create" FAIL "Ready but $n ACLs in Kafka (expected 1)"
+    elif [[ "$(why "$atarget")" == *"cannot determine creation result"* ]]; then
+      # The kill fell between the two bookkeeping writes of crossplane-runtime. Known limitation, see the README.
+      res KafkaACL "$SCOPE" "Restart during Create" INFO "kill hit the window between pending and succeeded: $(why "$atarget")"
+      $KCTL annotate $atarget crossplane.io/external-create-pending- >/dev/null
     else res KafkaACL "$SCOPE" "Restart during Create" FAIL "not Ready after ${TIMEOUT}s: $(why "$atarget")"; fi
     $KCTL delete $atarget $ttarget --wait=false >/dev/null 2>&1
     wait_for "$TIMEOUT" eval "! $KCTL get $atarget >/dev/null 2>&1 && ! $KCTL get $ttarget >/dev/null 2>&1" || res KafkaTopic "$SCOPE" "Delete (restart test)" FAIL "MR still there"

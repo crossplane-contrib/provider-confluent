@@ -113,6 +113,13 @@ adopt it by hand:
 kubectl annotate kafkatopic <name> crossplane.io/external-name=<cluster-id>/<topic-name>
 ```
 
+If a resource stays on `cannot determine creation result - remove the
+crossplane.io/external-create-pending annotation if it is safe to proceed`, the
+process died in the short moment between Crossplane's two bookkeeping writes of a
+create. Look in Confluent first. If the resource is not there, remove the
+annotation and the next reconcile creates it. If it is there, set
+`crossplane.io/external-name` to its ID (and remove the annotation).
+
 ## Developing / Contributing
 
 Please read [CONTRIBUTING.md](CONTRIBUTING.md) first; all commits must be signed
