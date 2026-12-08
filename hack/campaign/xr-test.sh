@@ -61,9 +61,9 @@ run_scope() {
   res "XRD and Composition applied" "$s" PASS
   target="$plural.campaign.pc.example.org/$name"
   sleep 3
-  printf 'apiVersion: campaign.pc.example.org/v1alpha1\nkind: %s\nmetadata:\n  name: %s\n%s  labels: {pc-campaign: "true"}\nspec:\n  organizationId: %s\n' \
-    "$kind" "$name" "$([ "$s" = namespaced ] && echo '  namespace: campaign
-')" "$ORG" | $KCTL apply -f - >/dev/null || { res "XR created" "$s" FAIL; return; }
+  { printf 'apiVersion: campaign.pc.example.org/v1alpha1\nkind: %s\nmetadata:\n  name: %s\n' "$kind" "$name"
+    [ "$s" = namespaced ] && printf '  namespace: campaign\n'
+    printf '  labels: {pc-campaign: "true"}\nspec:\n  organizationId: %s\n' "$ORG"; } | $KCTL apply -f - >/dev/null || { res "XR created" "$s" FAIL; return; }
   xr_ready() { [ "$(cond "${nsflag[@]}" get "$target")" = True ]; }
   if wait_for "$TIMEOUT" xr_ready; then res "XR Ready (all four composed resources Ready)" "$s" PASS
   else res "XR Ready" "$s" FAIL "$($KCTL "${nsflag[@]}" get "$target" -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.message}; {end}' | cut -c1-300)"; fi
