@@ -4,6 +4,7 @@
 #
 # Creates free objects only (environment, service account, role binding, Cloud API key), sends each create twice,
 # prints the status of both calls and how many objects exist afterwards. Deletes everything at the end.
+# DUPCHECK_CLUSTER=1 also sends a Basic cluster create twice (a few cents at most; needs a payment method).
 # Writes results/dupcheck-<time>.md.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); . "$HERE/lib.sh"; need_creds
@@ -18,7 +19,14 @@ raw() { # raw METHOD PATH [JSON]: prints "<http code> <body>"
 code() { printf '%s' "${1%% *}"; }
 body() { printf '%s' "${1#* }"; }
 row() { printf '| %s | %s | %s | %s | %s |\n' "$@" >> "$OUT"; log "$1: 1st=$2 2nd=$3 afterwards=$4 $5"; }
-finish() { for u in "${CLEAN_UP[@]}"; do raw DELETE "$u" >/dev/null; done; "$HERE/cleanup.sh" --delete-orphans; log "table: $OUT"; }
+finish() {
+  for u in "${CLEAN_UP[@]}"; do raw DELETE "$u" >/dev/null; done
+  # a cluster must be gone before its environment can go
+  local end=$((SECONDS + 600)); while [ ${#CLUSTERS[@]} -gt 0 ] && [ $SECONDS -lt $end ]; do
+    left=0; for c in "${CLUSTERS[@]}"; do r=$(raw GET "/cmk/v2/clusters/$c?environment=$ENV"); [ "$(code "$r")" = 404 ] || { left=1; raw DELETE "/cmk/v2/clusters/$c?environment=$ENV" >/dev/null; }; done; [ $left = 0 ] && break; sleep 10; done
+  [ -z "${ENV:-}" ] || raw DELETE "/org/v2/environments/$ENV" >/dev/null
+  "$HERE/cleanup.sh" --delete-orphans; "$HERE/cleanup.sh"; log "table: $OUT"; }
+declare -a CLUSTERS=()
 trap finish EXIT; trap 'exit 130' INT TERM
 
 # environment
@@ -51,3 +59,13 @@ r1=$(raw POST /iam/v2/api-keys "$K"); r2=$(raw POST /iam/v2/api-keys "$K")
 for r in "$r1" "$r2"; do id=$(body "$r" | jq -r '.id // empty'); [ -n "$id" ] && CLEAN_UP=("/iam/v2/api-keys/$id" "${CLEAN_UP[@]}"); done
 n=$(list_all "/iam/v2/api-keys?spec.owner=$SA" | jq -r --arg n "$N-key" 'select(.spec.display_name==$n)|.id' | wc -l)
 row api-key "$(code "$r1")" "$(code "$r2")" "$n" "$(body "$r2" | jq -r '.errors[0].detail // empty' | cut -c1-80)"
+
+if [ "${DUPCHECK_CLUSTER:-0}" = 1 ]; then
+  C="{\"spec\":{\"display_name\":\"$N-cl\",\"availability\":\"SINGLE_ZONE\",\"cloud\":\"${CLOUD:-AWS}\",\"region\":\"${REGION:-us-east-2}\",\"config\":{\"kind\":\"Basic\"},\"environment\":{\"id\":\"$ENV\"}}}"
+  r1=$(raw POST /cmk/v2/clusters "$C"); r2=$(raw POST /cmk/v2/clusters "$C")
+  for r in "$r1" "$r2"; do id=$(body "$r" | jq -r '.id // empty'); [ -n "$id" ] && { CLUSTERS+=("$id"); CLEAN_UP=("/cmk/v2/clusters/$id?environment=$ENV" "${CLEAN_UP[@]}"); }; done
+  for c in "${CLUSTERS[@]}"; do   # a cluster is deleted only when it is provisioned
+    for _ in $(seq 36); do [ "$(body "$(raw GET "/cmk/v2/clusters/$c?environment=$ENV")" | jq -r .status.phase)" = PROVISIONED ] && break; sleep 5; done; done
+  n=$(list_all "/cmk/v2/clusters?environment=$ENV" | jq -r --arg n "$N-cl" 'select(.spec.display_name==$n)|.id' | wc -l)
+  row cluster "$(code "$r1")" "$(code "$r2")" "$n" "$(body "$r2" | jq -r '.errors[0].detail // empty' | cut -c1-80)"
+fi
