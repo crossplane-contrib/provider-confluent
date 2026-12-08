@@ -208,6 +208,8 @@ func main() {
 	metrics.Registry.MustRegister(metricRecorder)
 	metrics.Registry.MustRegister(stateMetrics)
 
+	clusterOps, namespacedOps := tjcontroller.NewOperationStore(log), tjcontroller.NewOperationStore(log)
+
 	clusterOpts := tjcontroller.Options{
 		Options: xpcontroller.Options{
 			Logger:                  log,
@@ -222,8 +224,8 @@ func main() {
 			},
 		},
 		Provider:              config.GetProvider(),
-		OperationTrackerStore: tjcontroller.NewOperationStore(log),
-		SetupFn:               clients.TerraformSetupBuilder(version.Version, "crossplane-provider-confluent", endpoints),
+		OperationTrackerStore: clusterOps,
+		SetupFn:               clients.TerraformSetupBuilder(version.Version, "crossplane-provider-confluent", endpoints, log, clusterOps),
 		StartWebhooks:         *certsDir != "",
 	}
 
@@ -241,8 +243,8 @@ func main() {
 			},
 		},
 		Provider:              config.GetProviderNamespaced(),
-		OperationTrackerStore: tjcontroller.NewOperationStore(log),
-		SetupFn:               clients.TerraformSetupBuilder(version.Version, "crossplane-provider-confluent", endpoints),
+		OperationTrackerStore: namespacedOps,
+		SetupFn:               clients.TerraformSetupBuilder(version.Version, "crossplane-provider-confluent", endpoints, log, namespacedOps),
 		StartWebhooks:         *certsDir != "",
 	}
 

@@ -1,0 +1,108 @@
+package clients
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
+	"github.com/crossplane/crossplane-runtime/v2/pkg/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/crossplane-contrib/provider-confluent/apis/cluster/confluent/v1alpha1"
+	clusterv1beta1 "github.com/crossplane-contrib/provider-confluent/apis/cluster/v1beta1"
+)
+
+func item(id, name string, created time.Time) apiItem {
+	it := apiItem{ID: id, DisplayName: name}
+	it.Metadata.CreatedAt = created
+	return it
+}
+
+func TestPickAdoptee(t *testing.T) {
+	now := time.Now()
+	since := now.Add(-time.Minute)
+	cases := map[string]struct {
+		items []apiItem
+		want  string
+		err   bool
+	}{
+		"none":                    {nil, "", false},
+		"other name":              {[]apiItem{item("env-1", "other", now)}, "", false},
+		"created before create":   {[]apiItem{item("env-1", "x", since.Add(-time.Hour))}, "", false},
+		"created after create":    {[]apiItem{item("env-1", "x", now)}, "env-1", false},
+		"clock skew is tolerated": {[]apiItem{item("env-1", "x", since.Add(-30*time.Second))}, "env-1", false},
+		"old one is ignored":      {[]apiItem{item("env-old", "x", since.Add(-time.Hour)), item("env-2", "x", now)}, "env-2", false},
+		"two new ones":            {[]apiItem{item("env-1", "x", now), item("env-2", "x", now)}, "", true},
+	}
+	for n, c := range cases {
+		got, err := pickAdoptee(c.items, "x", since)
+		if got != c.want || (err != nil) != c.err {
+			t.Errorf("%s: got %q, %v; want %q, err=%v", n, got, err, c.want, c.err)
+		}
+	}
+}
+
+func TestAdopt(t *testing.T) {
+	now := time.Now().UTC()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if u, p, ok := r.BasicAuth(); !ok || u != "k" || p != "s" || r.URL.Path != "/org/v2/environments" {
+			http.Error(w, "unexpected request "+r.URL.String(), http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"id":"env-old","display_name":"mine","metadata":{"created_at":"2020-01-01T00:00:00Z"}},` +
+			`{"id":"env-new","display_name":"mine","metadata":{"created_at":"` + now.Format(time.RFC3339Nano) + `"}}],"metadata":{"next":""}}`))
+	}))
+	defer srv.Close()
+	creds := map[string]string{"cloud_api_key": "k", "cloud_api_secret": "s", "endpoint": srv.URL}
+
+	scheme := runtime.NewScheme()
+	if err := v1alpha1.SchemeBuilder.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	_ = clusterv1beta1.SchemeBuilder.AddToScheme(scheme)
+	mk := func(pending time.Time, ext string) *v1alpha1.Environment {
+		e := &v1alpha1.Environment{ObjectMeta: metav1.ObjectMeta{Name: "e"}}
+		e.Spec.ForProvider.DisplayName = ptr("mine")
+		if !pending.IsZero() {
+			meta.SetExternalCreatePending(e, pending)
+		}
+		if ext != "" {
+			meta.SetExternalName(e, ext)
+		}
+		return e
+	}
+	ctx := context.Background()
+	log := logging.NewNopLogger()
+
+	// interrupted create: the new environment is adopted
+	e := mk(now.Add(-time.Second), "")
+	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(e).Build()
+	if err := adopt(ctx, log, kube, nil, e, creds); err != nil {
+		t.Fatal(err)
+	}
+	if got := meta.GetExternalName(e); got != "env-new" {
+		t.Errorf("external name = %q, want env-new", got)
+	}
+	// no create was tried: nothing to adopt
+	e = mk(time.Time{}, "")
+	if err := adopt(ctx, log, kube, nil, e, creds); err != nil || meta.GetExternalName(e) != "" {
+		t.Errorf("without a pending create nothing may change: %v %q", err, meta.GetExternalName(e))
+	}
+	// the ID is known: nothing to adopt
+	e = mk(now, "env-known")
+	if err := adopt(ctx, log, kube, nil, e, creds); err != nil || meta.GetExternalName(e) != "env-known" {
+		t.Errorf("a known external name must stay: %v %q", err, meta.GetExternalName(e))
+	}
+	// the environment of the same name is older than the create: it is not ours
+	e = mk(now.Add(time.Hour), "")
+	if err := adopt(ctx, log, kube, nil, e, creds); err != nil || meta.GetExternalName(e) != "" {
+		t.Errorf("an older resource must not be adopted: %v %q", err, meta.GetExternalName(e))
+	}
+}
+
+func ptr[T any](v T) *T { return &v }

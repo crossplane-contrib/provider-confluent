@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/confluentinc/terraform-provider-confluent/xpprovider"
+	"github.com/crossplane/crossplane-runtime/v2/pkg/logging"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	terraformsdk "github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
@@ -15,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	tjcontroller "github.com/crossplane/upjet/v2/pkg/controller"
 	"github.com/crossplane/upjet/v2/pkg/terraform"
 
 	clusterv1beta1 "github.com/crossplane-contrib/provider-confluent/apis/cluster/v1beta1"
@@ -53,7 +55,7 @@ const (
 // resource may set, see EndpointPolicy. Its AllowOverride also lets the
 // credentials point the provider at another Confluent Cloud API URL, such as
 // a mock.
-func TerraformSetupBuilder(version, userAgent string, endpoints EndpointPolicy) terraform.SetupFn {
+func TerraformSetupBuilder(version, userAgent string, endpoints EndpointPolicy, log logging.Logger, ops *tjcontroller.OperationTrackerStore) terraform.SetupFn {
 	cfg := &configurer{p: xpprovider.GetProvider(version, userAgent), metas: map[string]configured{}}
 	return func(ctx context.Context, client client.Client, mg resource.Managed) (terraform.Setup, error) {
 		if err := endpoints.CheckManaged(mg); err != nil {
@@ -71,6 +73,10 @@ func TerraformSetupBuilder(version, userAgent string, endpoints EndpointPolicy) 
 		creds := map[string]string{}
 		if err := json.Unmarshal(data, &creds); err != nil {
 			return terraform.Setup{}, errors.Wrap(err, errUnmarshalCredentials)
+		}
+
+		if err := adopt(ctx, log, client, ops, mg, creds); err != nil {
+			return terraform.Setup{}, err
 		}
 
 		conf, err := providerConfiguration(creds, endpoints)

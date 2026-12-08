@@ -320,6 +320,7 @@ class H(BaseHTTPRequestHandler):
             obj = json.loads(raw.replace(json.loads(raw)["id"], oid))
             deep_merge(obj, body)
             obj["id"] = oid
+            obj.setdefault("metadata", {})["created_at"] = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + ".000000Z"
             if p[-1] == "clusters":
                 obj["_born"] = time.time()
             if p[-1] == "api-keys":
