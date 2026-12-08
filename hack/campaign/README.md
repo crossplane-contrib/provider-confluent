@@ -1,10 +1,11 @@
 # Campaign scripts (v2.0.0 test campaign with the Trial account)
 
-Scripts for Block 1 of the test plan: Environment, ServiceAccount, APIKey (cloud key),
-RoleBinding, IdentityProvider, IdentityPool, in both API groups. They were rehearsed against
-`hack/bench/mock.py` (56 checks, all pass). **Not run against the real API yet.** The list
-endpoints and pagination in `lib.sh` and `cleanup.sh` are written from memory of the Confluent
-API and are only checked against the mock.
+Scripts for the test campaign against a Confluent Cloud trial account. Block 1 covers Environment,
+ServiceAccount, APIKey (cloud key), RoleBinding, IdentityProvider and IdentityPool, Block 2 covers
+Cluster, Kafka topic, ACL and Schema, both in the cluster-scoped and the namespaced API group.
+`extras.sh`, `xr-test.sh` and `dupcheck.sh` check selectors, Compositions and what happens when
+the provider restarts in the middle of a create. All scripts were rehearsed against `hack/bench/mock.py`
+before they ran against the real API.
 
 Rules: the key lives only in your shell. Never `source` the scripts (`. ./lib.sh`) in the shell that holds the key: start them as programs. The scripts hand it to `curl` on stdin and to `kubectl`
 on stdin, never print it and never write it to a file. Look at every output before you share it.
@@ -16,6 +17,10 @@ on stdin, never print it and never write it to a file. Look at every output befo
 | `setup-credentials.sh` | Secrets and ProviderConfigs for both scopes (`default`, and `campaign/campaign`) |
 | `run-provider.sh` | `start`, `stop`, `status`, `logs` of the provider as a host process; log is private, `logs` filters secret-looking lines |
 | `block1.sh` | the six checks per resource, both scopes, writes `results/block1-<time>.md` |
+| `block2.sh` | Cluster, topic, ACL, Schema; `RESTART_TESTS=1` adds the same-create-twice and kill checks for topic and ACL |
+| `extras.sh` | isolation, credential rotation, selectors, drain, restart of the provider during a create, no `terraform` process |
+| `xr-test.sh` | Composition with `matchControllerRef` in a kind cluster with Crossplane |
+| `dupcheck.sh` | sends each create twice to see whether a retry is safe (`DUPCHECK_CLUSTER=1` adds a Basic cluster, costs money) |
 | `cleanup.sh` | deletes everything labelled `pc-campaign=true`, then lists orphans in Confluent (`--delete-orphans` removes them) |
 | `record-proxy.py` | optional: records the real API traffic for improving the mock |
 | `lib.sh` | shared helpers |

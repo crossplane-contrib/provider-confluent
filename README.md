@@ -77,16 +77,16 @@ You can see the API reference [here](https://doc.crds.dev/github.com/crossplane-
 
 ### Compatibility
 
-The package requires Crossplane v1.14.0 or later (`spec.crossplane.version` in
-[`package/crossplane.yaml`](package/crossplane.yaml)), which matches the
-`crossplane-runtime` version the provider is built with. The package was
-installed and reported healthy on Crossplane v1.14.9, v1.20.14 and v2.4.3. That
-check covers installation and start-up only; it does not exercise the managed
-resources against Confluent Cloud.
+The package requires Crossplane v2.0.0 or later (`spec.crossplane.version` in
+[`package/crossplane.yaml`](package/crossplane.yaml)). It was installed and
+reported healthy on Crossplane v2.4.3, and Blocks 1 and 2 of the test campaign
+(see [`hack/campaign`](hack/campaign)) ran against a Confluent Cloud trial
+account with this version.
 
-The provider uses cluster-scoped managed resources. The namespaced managed
-resources introduced with Crossplane v2 are not supported yet
-([#43](https://github.com/crossplane-contrib/provider-confluent/issues/43)).
+The provider serves both scopes of managed resources. Cluster-scoped resources
+live in the API group `confluent.crossplane.io`, namespaced resources in
+`confluent.m.crossplane.io`. The Terraform provider runs inside the provider
+process, so the package needs no Terraform CLI.
 
 ### Restarts and interrupted creates
 
