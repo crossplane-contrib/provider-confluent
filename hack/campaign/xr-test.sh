@@ -74,7 +74,7 @@ run_scope() {
   env_id=$(kget environments '{.items[0].metadata.annotations.crossplane\.io/external-name}')
   rb_p=$(kget rolebindings '{.items[0].spec.forProvider.principal}')
   key_o=$(kget apikeys '{.items[0].spec.forProvider.owner[0].id}')
-  [ -n "$sa_id" ] && [ "$rb_p" = "$sa_id" ] && res "RoleBinding principalSelector.matchControllerRef resolved to the ServiceAccount" "$s" PASS || res "RoleBinding principalSelector.matchControllerRef" "$s" FAIL "principal='$rb_p' ServiceAccount='$sa_id'"
+  [ -n "$sa_id" ] && [ "$rb_p" = "User:$sa_id" ] && res "RoleBinding principalSelector.matchControllerRef resolved to the ServiceAccount" "$s" PASS || res "RoleBinding principalSelector.matchControllerRef" "$s" FAIL "principal='$rb_p' ServiceAccount='$sa_id'"
   [ -n "$sa_id" ] && [ "$key_o" = "$sa_id" ] && res "APIKey owner.idSelector.matchControllerRef resolved to the ServiceAccount" "$s" PASS || res "APIKey owner.idSelector.matchControllerRef" "$s" FAIL "owner='$key_o' ServiceAccount='$sa_id'"
   local crn; crn=$(kget rolebindings '{.items[0].spec.forProvider.crnPattern}')
   [ -n "$env_id" ] && [[ "$crn" == *"environment=$env_id" ]] && res "RoleBinding crnPattern patched from the Environment id" "$s" PASS || res "RoleBinding crnPattern patch" "$s" FAIL "crnPattern='$crn' environment='$env_id'"

@@ -6,14 +6,16 @@
 #               (no restart of the provider)
 #   restart     the provider is killed (kill -9) while an Environment is being created; after the restart the MR
 #               is Ready and Confluent holds exactly ONE environment with that name
+#   selector    RoleBinding.principalSelector.matchLabels finds the ServiceAccount by label (namespaced scope);
+#               a selector that matches nothing leaves the MR not Ready and creates nothing
 #   noterraform no process named terraform among the provider process and its children, while it works
 #
-# Usage: extras.sh [isolation|rotation|restart|noterraform|all]   (default all)
+# Usage: extras.sh [isolation|rotation|selector|restart|noterraform|all]   (default all)
 # Needs what block1.sh needs and the provider running as a host process (run-provider.sh start).
 # Always ends with cleanup.sh. Writes results/extras-<time>.md.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); . "$HERE/lib.sh"; need_creds
-WHAT=${1:-all}; [ "$WHAT" = all ] && WHAT="isolation rotation restart noterraform"
+WHAT=${1:-all}; [ "$WHAT" = all ] && WHAT="isolation rotation selector restart noterraform"
 TIMEOUT=${BLOCK_TIMEOUT:-300}; PIDF=${PC_STATE:-$HOME/.local/state/pc-campaign}/provider.pid
 OUT=$HERE/results/extras-$(date +%Y%m%d-%H%M%S).md; mkdir -p "$HERE/results"; FAILED=0
 printf '| Test | Result | Note |\n|---|---|---|\n' > "$OUT"
@@ -68,6 +70,34 @@ YAML
   wait_for "$TIMEOUT" eval '! $KCTL -n campaign get "$ENVCRD/pc-campaign-rot" >/dev/null 2>&1'
   $KCTL -n campaign delete providerconfigs.confluent.m.crossplane.io campaign-bad >/dev/null 2>&1 || true
   $KCTL -n campaign delete secret confluent-credentials-bad >/dev/null 2>&1 || true
+fi
+
+if [[ " $WHAT " == *" selector "* ]]; then
+  log "=== selector (matchLabels) ==="
+  SACRD=$(crds_of ServiceAccount | grep '\.m\.crossplane\.io$' | head -1); RBCRD=$(crds_of RoleBinding | grep '\.m\.crossplane\.io$' | head -1)
+  head_m() { printf 'apiVersion: confluent.m.crossplane.io/v1alpha1\nkind: %s\nmetadata:\n  name: %s\n  namespace: campaign\n  labels: {pc-campaign: "true", %s}\nspec:\n  providerConfigRef: {kind: ProviderConfig, name: campaign}\n  forProvider:\n' "$1" "$2" "${3:-pc-campaign-x: \"1\"}"; }
+  { head_m ServiceAccount pc-campaign-selsa 'pc-campaign-sel: "target"'; printf '    displayName: pc-campaign-selsa\n    description: selector test\n'; } | $KCTL apply -f - >/dev/null
+  env_mf campaign pc-campaign-selenv campaign | $KCTL apply -f - >/dev/null
+  if wait_for "$TIMEOUT" eval 'is_ready campaign pc-campaign-selenv && [ "$($KCTL -n campaign get $SACRD/pc-campaign-selsa -o jsonpath="{.status.conditions[?(@.type==\"Ready\")].status}")" = True ]'; then
+    envid=$($KCTL -n campaign get "$ENVCRD/pc-campaign-selenv" -o jsonpath='{.metadata.annotations.crossplane\.io/external-name}')
+    crn=$(api GET "/org/v2/environments/$envid" | jq -r .metadata.resource_name)
+    { head_m RoleBinding pc-campaign-selrb; printf '    roleName: EnvironmentAdmin\n    crnPattern: %s\n    principalSelector:\n      matchLabels: {pc-campaign-sel: "target"}\n' "$crn"; } | $KCTL apply -f - >/dev/null
+    { head_m RoleBinding pc-campaign-selrb0; printf '    roleName: EnvironmentAdmin\n    crnPattern: %s\n    principalSelector:\n      matchLabels: {pc-campaign-sel: "nobody"}\n' "$crn"; } | $KCTL apply -f - >/dev/null
+    rbready() { [ "$($KCTL -n campaign get $RBCRD/$1 -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
+    sa_id=$($KCTL -n campaign get "$SACRD/pc-campaign-selsa" -o jsonpath='{.metadata.annotations.crossplane\.io/external-name}')
+    if wait_for "$TIMEOUT" rbready pc-campaign-selrb; then
+      got=$($KCTL -n campaign get "$RBCRD/pc-campaign-selrb" -o jsonpath='{.spec.forProvider.principal}')
+      [ -n "$sa_id" ] && [ "$got" = "User:$sa_id" ] && res "selector: principalSelector.matchLabels resolved to the ServiceAccount" PASS "principal=$got" || res "selector: principalSelector.matchLabels" FAIL "principal='$got' ServiceAccount='$sa_id'"
+      n=$(list_all "/iam/v2/role-bindings?principal=User:$sa_id&crn_pattern=$(jq -rn --arg c "$crn" '$c|@uri')" | jq -r --arg p "User:$sa_id" 'select(.principal==$p)|.id' | wc -l)
+      [ "$n" = 1 ] && res "selector: exactly one role binding in Confluent for the matched principal" PASS || res "selector: role binding count in Confluent" FAIL "$n (expected 1)"
+    else res "selector: principalSelector.matchLabels resolved to the ServiceAccount" FAIL "RoleBinding not Ready after ${TIMEOUT}s"; fi
+    sleep 20
+    if ! rbready pc-campaign-selrb0 && [ -z "$($KCTL -n campaign get "$RBCRD/pc-campaign-selrb0" -o jsonpath='{.spec.forProvider.principal}')" ]; then
+      res "selector: a selector without a match leaves the MR not Ready and creates nothing" PASS "$($KCTL -n campaign get "$RBCRD/pc-campaign-selrb0" -o jsonpath='{.status.conditions[?(@.type=="Synced")].message}' | cut -c1-200)"
+    else res "selector: a selector without a match" FAIL "MR Ready or principal set"; fi
+  else res "selector: setup" FAIL "Environment or ServiceAccount not Ready after ${TIMEOUT}s"; fi
+  for o in "$RBCRD/pc-campaign-selrb" "$RBCRD/pc-campaign-selrb0" "$SACRD/pc-campaign-selsa" "$ENVCRD/pc-campaign-selenv"; do
+    $KCTL -n campaign delete "$o" --wait=false >/dev/null 2>&1; wait_for "$TIMEOUT" eval '! $KCTL -n campaign get "$o" >/dev/null 2>&1'; done
 fi
 
 if [[ " $WHAT " == *" restart "* ]]; then
