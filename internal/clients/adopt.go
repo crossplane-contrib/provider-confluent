@@ -221,6 +221,13 @@ func adopt(ctx context.Context, log logging.Logger, kube client.Client, ops *tjc
 	}
 	spec, ok := adoptable[tf.GetTerraformResourceType()]
 	if !ok {
+		if tf.GetTerraformResourceType() == "confluent_kafka_topic" && since.Before(processStart) {
+			// A topic has no creation time, so it cannot be told from one that existed before. It is never adopted
+			// automatically: the topic may hold data of someone else, and deleting the MR would delete it.
+			log.Info("The create of this topic was interrupted and the topic may exist. If the create now fails with "+
+				"'Topic with this name already exists', set the annotation crossplane.io/external-name to "+
+				"<cluster-id>/<topic-name> to adopt it", "name", mg.GetName())
+		}
 		return nil
 	}
 	params, err := tf.GetParameters()

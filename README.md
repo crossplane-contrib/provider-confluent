@@ -88,6 +88,31 @@ The provider uses cluster-scoped managed resources. The namespaced managed
 resources introduced with Crossplane v2 are not supported yet
 ([#43](https://github.com/crossplane-contrib/provider-confluent/issues/43)).
 
+### Restarts and interrupted creates
+
+The provider drains running operations on `SIGTERM` (`--drain-timeout`, default
+25s; keep the pod's `terminationGracePeriodSeconds` larger, Crossplane's default
+is 30s). If the process dies in the middle of a create anyway, the next
+reconcile recovers the resource instead of creating it twice:
+
+| Resource | Recovery |
+|---|---|
+| Environment, service account, identity provider, Kafka cluster | adopted by name, if created after the attempt started and unique |
+| Cloud API key | leftover key with the same name and owner is deleted, a new one is created (the secret of the lost key cannot be recovered) |
+| Role binding, Kafka ACL | nothing needed, the create is idempotent |
+| Kafka topic | **not adopted** |
+
+A topic has no creation time, so the provider cannot tell a topic of an
+interrupted create from one that existed before, and adopting it could take over
+someone else's data. If the topic resource stays `Synced=False` with
+`400 Bad Request: Topic with this name already exists` and an empty
+`crossplane.io/external-name` after a restart, check that the topic is yours and
+adopt it by hand:
+
+```shell
+kubectl annotate kafkatopic <name> crossplane.io/external-name=<cluster-id>/<topic-name>
+```
+
 ## Developing / Contributing
 
 Please read [CONTRIBUTING.md](CONTRIBUTING.md) first; all commits must be signed
