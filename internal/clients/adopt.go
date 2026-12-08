@@ -28,18 +28,53 @@ import (
 // create made, takes over its ID as the external name. "The one the interrupted create made" means: exactly one
 // match, created after the managed resource tried to create it. A resource that existed before is never adopted.
 
+// processStart is when this provider process began.
+var processStart = time.Now()
+
 const (
 	defaultAPIEndpoint = "https://api.confluent.cloud"
 	// adoptSkew allows for the difference between the clock of the provider and the clock of Confluent.
 	adoptSkew = time.Minute
 )
 
-// adoptable lists the Terraform resource types that can be adopted, with the list API and the parameter that is
-// their unique name. Types whose natural key is not unique, or depends on other resources, are not listed.
-var adoptable = map[string]struct{ path, nameParam string }{
-	"confluent_environment":       {"/org/v2/environments", "display_name"},
-	"confluent_service_account":   {"/iam/v2/service-accounts", "display_name"},
-	"confluent_identity_provider": {"/iam/v2/identity-providers", "display_name"},
+// adoptable lists the Terraform resource types that can be recovered after an interrupted create.
+//
+//   - adopt: the name is unique in the API (a second create answers 409), so the resource that the interrupted create
+//     made is taken over.
+//   - purge: the API accepts the same create twice and keeps both (API keys: 202 twice, two keys). The secret of a key
+//     is shown only in the answer of the create, so a key whose answer was lost is useless. It is deleted, and the
+//     retry creates a new one.
+//
+// Role bindings need nothing: the same create twice answers 201 with the same ID, so the retry finds its binding.
+// Types whose natural key is not unique, or depends on other resources, are not listed.
+var adoptable = map[string]struct {
+	path  func(params map[string]any) string
+	purge bool
+	owner func(params map[string]any) string // must match when not empty
+}{
+	"confluent_environment":       {path: func(map[string]any) string { return "/org/v2/environments" }},
+	"confluent_service_account":   {path: func(map[string]any) string { return "/iam/v2/service-accounts" }},
+	"confluent_identity_provider": {path: func(map[string]any) string { return "/iam/v2/identity-providers" }},
+	"confluent_api_key": {
+		purge: true,
+		path: func(p map[string]any) string {
+			if o := ownerID(p); o != "" {
+				return "/iam/v2/api-keys?spec.owner=" + url.QueryEscape(o)
+			}
+			return ""
+		},
+		owner: ownerID,
+	},
+}
+
+func ownerID(p map[string]any) string {
+	if l, ok := p["owner"].([]any); ok && len(l) > 0 {
+		if m, ok := l[0].(map[string]any); ok {
+			id, _ := m["id"].(string)
+			return id
+		}
+	}
+	return ""
 }
 
 // needsAdoption reports whether the managed resource tried to create its external resource but never recorded an ID.
@@ -52,21 +87,41 @@ func needsAdoption(mg resource.Managed) (time.Time, bool) {
 }
 
 type apiItem struct {
-	ID          string `json:"id"`
-	DisplayName string `json:"display_name"`
-	Metadata    struct {
+	ID          string   `json:"id"`
+	DisplayName string   `json:"display_name"`
+	Spec        struct { // API keys keep these in spec
+		DisplayName string `json:"display_name"`
+		Owner       struct {
+			ID string `json:"id"`
+		} `json:"owner"`
+	} `json:"spec"`
+	Metadata struct {
 		CreatedAt time.Time `json:"created_at"`
 	} `json:"metadata"`
 }
 
-// pickAdoptee returns the ID of the one item with the name that was created since the create began.
-func pickAdoptee(items []apiItem, name string, since time.Time) (string, error) {
+func (a apiItem) name() string {
+	if a.DisplayName != "" {
+		return a.DisplayName
+	}
+	return a.Spec.DisplayName
+}
+
+// matches returns the IDs of the items with the name that were created since the create began (and, when owner is not
+// empty, belong to that owner).
+func matches(items []apiItem, name, owner string, since time.Time) []string {
 	var ids []string
 	for _, it := range items {
-		if it.DisplayName == name && !it.Metadata.CreatedAt.Before(since.Add(-adoptSkew)) {
+		if it.name() == name && (owner == "" || it.Spec.Owner.ID == owner) && !it.Metadata.CreatedAt.Before(since.Add(-adoptSkew)) {
 			ids = append(ids, it.ID)
 		}
 	}
+	return ids
+}
+
+// pickAdoptee returns the ID of the one item with the name that was created since the create began.
+func pickAdoptee(items []apiItem, name string, since time.Time) (string, error) {
+	ids := matches(items, name, "", since)
 	switch len(ids) {
 	case 0:
 		return "", nil
@@ -79,7 +134,11 @@ func pickAdoptee(items []apiItem, name string, since time.Time) (string, error) 
 
 func listAll(ctx context.Context, hc *http.Client, base, path, key, secret string) ([]apiItem, error) {
 	var out []apiItem
-	next := base + path + "?page_size=100"
+	sep := "?"
+	if strings.Contains(path, "?") {
+		sep = "&"
+	}
+	next := base + path + sep + "page_size=100"
 	for next != "" {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, next, nil)
 		if err != nil {
@@ -116,6 +175,23 @@ func listAll(ctx context.Context, hc *http.Client, base, path, key, secret strin
 	return out, nil
 }
 
+func deleteItem(ctx context.Context, hc *http.Client, base, path, key, secret string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, base+path, nil)
+	if err != nil {
+		return err
+	}
+	req.SetBasicAuth(key, secret)
+	resp, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode/100 != 2 && resp.StatusCode != http.StatusNotFound {
+		return errors.Errorf("DELETE %s: HTTP %d", path, resp.StatusCode)
+	}
+	return nil
+}
+
 // adopt sets the external name of mg when an interrupted create left a matching resource. It changes nothing when
 // there is no such resource, and it fails when it cannot tell, so that a retry never creates a second resource.
 func adopt(ctx context.Context, log logging.Logger, kube client.Client, ops *tjcontroller.OperationTrackerStore, mg resource.Managed, creds map[string]string) error {
@@ -140,8 +216,9 @@ func adopt(ctx context.Context, log logging.Logger, kube client.Client, ops *tjc
 	if err != nil {
 		return errors.Wrap(err, "cannot read the parameters")
 	}
-	name, _ := params[spec.nameParam].(string)
-	if name == "" {
+	name, _ := params["display_name"].(string)
+	listPath := spec.path(params)
+	if name == "" || listPath == "" {
 		return nil
 	}
 	base := defaultAPIEndpoint
@@ -149,9 +226,27 @@ func adopt(ctx context.Context, log logging.Logger, kube client.Client, ops *tjc
 		base = strings.TrimRight(e, "/")
 	}
 	hc := &http.Client{Timeout: 30 * time.Second}
-	items, err := listAll(ctx, hc, base, spec.path, creds[cloudAPIKey], creds[cloudAPISecret])
+	items, err := listAll(ctx, hc, base, listPath, creds[cloudAPIKey], creds[cloudAPISecret])
 	if err != nil {
 		return errors.Wrap(err, "cannot check for a resource of an interrupted create")
+	}
+	if spec.purge {
+		// Only a create of an earlier process can have lost its answer. In this process the callback of a finished
+		// create may not have recorded the external name yet, and deleting then would delete the key that works.
+		if !since.Before(processStart) {
+			return nil
+		}
+		owner := ""
+		if spec.owner != nil {
+			owner = spec.owner(params)
+		}
+		for _, id := range matches(items, name, owner, since) {
+			if err := deleteItem(ctx, hc, base, strings.SplitN(listPath, "?", 2)[0]+"/"+id, creds[cloudAPIKey], creds[cloudAPISecret]); err != nil {
+				return errors.Wrap(err, "cannot delete the leftover of an interrupted create")
+			}
+			log.Info("Deleted the leftover of an interrupted create, the secret of it is lost", "kind", tf.GetTerraformResourceType(), "name", mg.GetName(), "id", id)
+		}
+		return nil
 	}
 	id, err := pickAdoptee(items, name, since)
 	if err != nil || id == "" {

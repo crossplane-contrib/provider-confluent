@@ -11,9 +11,10 @@
 #   selector    RoleBinding.principalSelector.matchLabels finds the ServiceAccount by label (namespaced scope);
 #               a selector that matches nothing leaves the MR not Ready and creates nothing
 #   restart-sa  like restart, for a ServiceAccount (the adoption works for more than one kind)
+#   restart-key like restart, for a Cloud API key: a lost key must not leak, the retry makes ONE key with its secret
 #   noterraform no process named terraform among the provider process and its children, while it works
 #
-# Usage: extras.sh [isolation|rotation|selector|drain|restart|restart-sa|noterraform|all]   (default all)
+# Usage: extras.sh [isolation|rotation|selector|drain|restart|restart-sa|restart-key|noterraform|all]   (default all)
 # Needs what block1.sh needs and the provider running as a host process (run-provider.sh start).
 # Always ends with cleanup.sh. Writes results/extras-<time>.md.
 set -uo pipefail
@@ -155,6 +156,31 @@ if [[ " $WHAT " == *" restart-sa "* ]]; then
   else res "restart-sa: MR Ready after a kill during Create" FAIL "not Ready after ${TIMEOUT}s: $($KCTL -n campaign get "$SACRD/pc-campaign-rsa" -o jsonpath='{.status.conditions[?(@.type=="Synced")].message}' | cut -c1-400)"; fi
   $KCTL -n campaign delete "$SACRD/pc-campaign-rsa" --wait=false >/dev/null 2>&1
   wait_for "$TIMEOUT" eval '! $KCTL -n campaign get "$SACRD/pc-campaign-rsa" >/dev/null 2>&1'
+fi
+
+if [[ " $WHAT " == *" restart-key "* ]]; then
+  log "=== restart during reconcile (Cloud API key) ==="
+  SACRD=$(crds_of ServiceAccount | grep '\.m\.crossplane\.io$' | head -1); KEYCRD=$(crds_of APIKey | grep '\.m\.crossplane\.io$' | head -1)
+  sa_ready() { [ "$($KCTL -n campaign get "$SACRD/pc-campaign-rks" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
+  key_ready() { [ "$($KCTL -n campaign get "$KEYCRD/pc-campaign-rkk" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
+  { head_m ServiceAccount pc-campaign-rks; printf '    displayName: pc-campaign-rks\n    description: restart test\n'; } | $KCTL apply -f - >/dev/null
+  if wait_for "$TIMEOUT" sa_ready; then
+    sa_id=$($KCTL -n campaign get "$SACRD/pc-campaign-rks" -o jsonpath='{.metadata.annotations.crossplane\.io/external-name}')
+    count_keys() { list_all "/iam/v2/api-keys?spec.owner=$sa_id" | jq -r 'select(.spec.display_name=="pc-campaign-rkk")|.id' | wc -l; }
+    { head_m APIKey pc-campaign-rkk; printf '    displayName: pc-campaign-rkk\n    owner:\n      - {apiVersion: iam/v2, kind: ServiceAccount, idRef: {name: pc-campaign-rks}}\n  writeConnectionSecretToRef: {name: pc-campaign-rkk}\n'; } | $KCTL apply -f - >/dev/null
+    sleep "${RESTART_AFTER:-1}"; kill -9 "$(cat "$PIDF")" 2>/dev/null; rm -f "$PIDF"; log "provider killed (kill -9)"
+    sleep 3; "$HERE/run-provider.sh" start >/dev/null
+    if wait_for "$TIMEOUT" key_ready; then
+      n=$(count_keys)
+      secret=$($KCTL -n campaign get secret pc-campaign-rkk -o jsonpath='{.data.attribute\.secret}' 2>/dev/null)
+      [ "$n" = 1 ] && [ -n "$secret" ] && res "restart-key: MR Ready after a kill during Create, exactly one key in Confluent and its secret in the connection secret" PASS \
+        || res "restart-key: after a kill during Create" FAIL "$n keys named pc-campaign-rkk (expected 1), secret present: $([ -n "$secret" ] && echo yes || echo no)"
+    else res "restart-key: MR Ready after a kill during Create" FAIL "not Ready after ${TIMEOUT}s: $($KCTL -n campaign get "$KEYCRD/pc-campaign-rkk" -o jsonpath='{.status.conditions[?(@.type=="Synced")].message}' | cut -c1-400)"; fi
+    $KCTL -n campaign delete "$KEYCRD/pc-campaign-rkk" --wait=false >/dev/null 2>&1
+    wait_for "$TIMEOUT" eval '! $KCTL -n campaign get "$KEYCRD/pc-campaign-rkk" >/dev/null 2>&1'
+  else res "restart-key: setup" FAIL "ServiceAccount not Ready after ${TIMEOUT}s"; fi
+  $KCTL -n campaign delete "$SACRD/pc-campaign-rks" --wait=false >/dev/null 2>&1
+  wait_for "$TIMEOUT" eval '! $KCTL -n campaign get "$SACRD/pc-campaign-rks" >/dev/null 2>&1'
 fi
 
 if [[ " $WHAT " == *" noterraform "* ]] && [ "${NT:-}" != done ]; then
