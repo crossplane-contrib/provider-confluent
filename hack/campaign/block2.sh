@@ -146,6 +146,8 @@ run_scope() {
     # import: a topic created through the REST API is adopted unchanged
     local itopic="$PREFIX-b2-import-$SFX"
     kapi POST "$REST/kafka/v3/clusters/$CID/topics" "{\"topic_name\":\"$itopic\",\"partitions_count\":1}" >/dev/null || res KafkaTopic "$SCOPE" Import FAIL "could not create the topic through the REST API"
+    # The topic exists before its MR does: this is the state after an interrupted create, without a race
+    [ "$(kraw POST "$REST/kafka/v3/clusters/$CID/topics" "{\"topic_name\":\"$rt\",\"partitions_count\":1}")" = 201 ] || log "WARN: could not pre-create topic $rt"
     { mf topic "$REST" | sed -e "s/^  name: .*/  name: $itopic/" -e "s/topicName: .*/topicName: $itopic/" -e "s#^  labels:#  annotations: {crossplane.io/external-name: $CID/$itopic}\n  labels:#"; } | $KCTL apply -f - >/dev/null
     local ires; ires=$(crd KafkaTopic); local itarget; itarget=$([ "$SCOPE" = cluster ] && echo "$ires/$itopic" || echo "-n campaign $ires/$itopic")
     imp_ok() { [ "$($KCTL get $itarget -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
@@ -179,15 +181,13 @@ run_scope() {
     sleep 3; "$HERE/run-provider.sh" start >/dev/null
     why() { $KCTL get $1 -o jsonpath='{range .status.conditions[*]}{.type}={.status}/{.reason} {.message}; {end} external-name={.metadata.annotations.crossplane\.io/external-name}' 2>/dev/null | cut -c1-420; }
     rt_ready() { [ "$($KCTL get "$@" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
-    # A topic has no creation time, so it is never adopted: the retry meets "already exists" and the MR stays stuck
-    # until the external name is set by hand (see the README). Both outcomes are fine, a stuck MR must be fixable.
-    if wait_for "${RESTART_STUCK_WAIT:-45}" rt_ready $ttarget; then
-      res KafkaTopic "$SCOPE" "Restart during Create" PASS "Ready without help (the create finished before the kill)"
-    elif ! kapi GET "$REST/kafka/v3/clusters/$CID/topics/$rt" >/dev/null; then
-      res KafkaTopic "$SCOPE" "Restart during Create" FAIL "not Ready and the topic does not exist: $(why "$ttarget")"
+    # A topic has no creation time, so it is never adopted: the create meets "already exists" and the MR stays stuck
+    # until the external name is set by hand (see the README).
+    if wait_for "${RESTART_STUCK_WAIT:-60}" rt_ready $ttarget; then
+      res KafkaTopic "$SCOPE" "Restart during Create" FAIL "Ready without help, an existing topic was taken over"
     else
       en=$($KCTL get $ttarget -o jsonpath='{.metadata.annotations.crossplane\.io/external-name}' 2>/dev/null)
-      res KafkaTopic "$SCOPE" "Restart during Create" INFO "stuck as expected, external-name='$en': $(why "$ttarget")"
+      [ -z "$en" ] && res KafkaTopic "$SCOPE" "Restart during Create" PASS "stuck as designed, external-name empty: $(why "$ttarget")" || res KafkaTopic "$SCOPE" "Restart during Create" FAIL "external-name was set to '$en'"
       $KCTL annotate $ttarget "crossplane.io/external-name=$CID/$rt" --overwrite >/dev/null
       if wait_for "$TIMEOUT" rt_ready $ttarget; then res KafkaTopic "$SCOPE" "Restart during Create, manual fix" PASS "Ready after setting external-name $CID/$rt"
       else res KafkaTopic "$SCOPE" "Restart during Create, manual fix" FAIL "not Ready after setting the external name: $(why "$ttarget")"; fi
