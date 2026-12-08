@@ -15,7 +15,7 @@ case ${1:-} in
   start)
     alive && { echo "already running (pid $(cat "$PIDF"))"; exit 0; }
     OS=$(uname -s | tr '[:upper:]' '[:lower:]'); ARCH=$(uname -m); case $ARCH in x86_64) ARCH=amd64;; aarch64) ARCH=arm64;; esac
-    BIN=${2:-$ROOT/_output/bin/${OS}_${ARCH}/provider}
+    BIN=${2:-${PROVIDER_BIN:-$ROOT/_output/bin/${OS}_${ARCH}/provider}}
     [ -x "$BIN" ] || { echo "no provider binary at $BIN (run make build)" >&2; exit 1; }
     umask 077
     ENABLE_ENDPOINT_OVERRIDE=$([ "${REHEARSAL:-0}" = 1 ] && echo true || echo false) \

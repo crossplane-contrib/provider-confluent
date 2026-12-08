@@ -4,18 +4,20 @@
 #   isolation   an Environment in namespace pc-campaign-b must not use the ProviderConfig of namespace campaign
 #   rotation    a ProviderConfig whose Secret holds a wrong key fails; after the Secret is fixed, the MR recovers
 #               (no restart of the provider)
+#   drain       the provider gets SIGTERM while an Environment is being created (pod eviction, cluster upgrade); it must
+#               finish the create before it exits, and after the restart Confluent holds exactly ONE environment
 #   restart     the provider is killed (kill -9) while an Environment is being created; after the restart the MR
 #               is Ready and Confluent holds exactly ONE environment with that name
 #   selector    RoleBinding.principalSelector.matchLabels finds the ServiceAccount by label (namespaced scope);
 #               a selector that matches nothing leaves the MR not Ready and creates nothing
 #   noterraform no process named terraform among the provider process and its children, while it works
 #
-# Usage: extras.sh [isolation|rotation|selector|restart|noterraform|all]   (default all)
+# Usage: extras.sh [isolation|rotation|selector|drain|restart|noterraform|all]   (default all)
 # Needs what block1.sh needs and the provider running as a host process (run-provider.sh start).
 # Always ends with cleanup.sh. Writes results/extras-<time>.md.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); . "$HERE/lib.sh"; need_creds
-WHAT=${1:-all}; [ "$WHAT" = all ] && WHAT="isolation rotation selector restart noterraform"
+WHAT=${1:-all}; [ "$WHAT" = all ] && WHAT="isolation rotation selector drain restart noterraform"
 TIMEOUT=${BLOCK_TIMEOUT:-300}; PIDF=${PC_STATE:-$HOME/.local/state/pc-campaign}/provider.pid
 OUT=$HERE/results/extras-$(date +%Y%m%d-%H%M%S).md; mkdir -p "$HERE/results"; FAILED=0
 printf '| Test | Result | Note |\n|---|---|---|\n' > "$OUT"
@@ -98,6 +100,26 @@ if [[ " $WHAT " == *" selector "* ]]; then
   else res "selector: setup" FAIL "Environment or ServiceAccount not Ready after ${TIMEOUT}s"; fi
   for o in "$RBCRD/pc-campaign-selrb" "$RBCRD/pc-campaign-selrb0" "$SACRD/pc-campaign-selsa" "$ENVCRD/pc-campaign-selenv"; do
     $KCTL -n campaign delete "$o" --wait=false >/dev/null 2>&1; wait_for "$TIMEOUT" eval '! $KCTL -n campaign get "$o" >/dev/null 2>&1'; done
+fi
+
+if [[ " $WHAT " == *" drain "* ]]; then
+  log "=== drain on SIGTERM ==="
+  env_mf campaign pc-campaign-drn campaign | $KCTL apply -f - >/dev/null
+  sleep "${RESTART_AFTER:-1}"; pid=$(cat "$PIDF"); kill -TERM "$pid"; log "provider got SIGTERM"
+  if wait_for "${DRAIN_WAIT:-60}" eval '! kill -0 "$pid" 2>/dev/null'; then
+    # the create must have ended before the exit: the environment exists in Confluent with its ID in the MR
+    n=$(count_env pc-campaign-drn); rm -f "$PIDF"
+    [ "$n" = 1 ] && res "drain: the provider waited for the running create before it exited" PASS "1 environment in Confluent at the exit" || res "drain: the provider waited for the running create" FAIL "$n environments when the provider had exited (expected 1)"
+    "$HERE/run-provider.sh" start >/dev/null
+    if wait_for "$TIMEOUT" is_ready campaign pc-campaign-drn; then
+      n=$(count_env pc-campaign-drn)
+      [ "$n" = 1 ] && res "drain: MR Ready after the restart, exactly one environment in Confluent" PASS || res "drain: after the restart" FAIL "$n environments named pc-campaign-drn (expected 1)"
+    else res "drain: MR Ready after the restart" FAIL "not Ready after ${TIMEOUT}s: $(cond campaign pc-campaign-drn Synced .message | cut -c1-400)"; fi
+  else
+    res "drain: the provider exits after SIGTERM" FAIL "still running after ${DRAIN_WAIT:-60}s"; kill -9 "$pid" 2>/dev/null; rm -f "$PIDF"; "$HERE/run-provider.sh" start >/dev/null
+  fi
+  $KCTL -n campaign delete "$ENVCRD/pc-campaign-drn" --wait=false >/dev/null 2>&1
+  wait_for "$TIMEOUT" eval '! $KCTL -n campaign get "$ENVCRD/pc-campaign-drn" >/dev/null 2>&1'
 fi
 
 if [[ " $WHAT " == *" restart "* ]]; then

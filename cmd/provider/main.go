@@ -49,6 +49,7 @@ import (
 	"github.com/crossplane-contrib/provider-confluent/internal/clients"
 	controllerCluster "github.com/crossplane-contrib/provider-confluent/internal/controller/cluster"
 	controllerNamespaced "github.com/crossplane-contrib/provider-confluent/internal/controller/namespaced"
+	"github.com/crossplane-contrib/provider-confluent/internal/drain"
 	"github.com/crossplane-contrib/provider-confluent/internal/features"
 	"github.com/crossplane-contrib/provider-confluent/internal/version"
 )
@@ -68,6 +69,7 @@ func main() {
 		pollInterval            = app.Flag("poll", "Poll interval controls how often an individual resource should be checked for drift.").Default("10m").Duration()
 		pollStateMetricInterval = app.Flag("poll-state-metric", "State metric recording interval").Default("5s").Duration()
 		leaderElection          = app.Flag("leader-election", "Use leader election for the controller manager.").Short('l').Default("false").OverrideDefaultFromEnvar("LEADER_ELECTION").Bool()
+		drainTimeout            = app.Flag("drain-timeout", "How long to wait for running create, update and delete operations after SIGTERM before the provider exits. Keep it below the terminationGracePeriodSeconds of the pod. 0 disables the wait.").Default("25s").Envar("DRAIN_TIMEOUT").Duration()
 		maxReconcileRate        = app.Flag("max-reconcile-rate", "The global maximum rate per second at which resources may be checked for drift from the desired state.").Default("10").Int()
 
 		webhookPort          = app.Flag("webhook-port", "The port the webhook listens on").Default("9443").Envar("WEBHOOK_PORT").Int()
@@ -289,7 +291,19 @@ func main() {
 		kingpin.FatalIfError(controllerNamespaced.Setup(mgr, namespacedOpts), "Cannot setup namespaced Confluent controllers")
 	}
 
-	kingpin.FatalIfError(mgr.Start(ctrl.SetupSignalHandler()), "Cannot start controller manager")
+	// A create that is cut off by the exit can leave an external resource the managed resource does not know, and the
+	// next reconcile would create it again. So on SIGTERM the manager keeps running until the operations are done.
+	sigCtx := ctrl.SetupSignalHandler()
+	mgrCtx, stopMgr := context.WithCancel(context.Background())
+	defer stopMgr()
+	go func() {
+		<-sigCtx.Done()
+		if *drainTimeout > 0 {
+			drain.Wait(context.Background(), log, *drainTimeout, time.Second, clusterOpts.OperationTrackerStore, namespacedOpts.OperationTrackerStore)
+		}
+		stopMgr()
+	}()
+	kingpin.FatalIfError(mgr.Start(mgrCtx), "Cannot start controller manager")
 }
 
 func canWatchCRD(ctx context.Context, mgr manager.Manager) (bool, error) {
