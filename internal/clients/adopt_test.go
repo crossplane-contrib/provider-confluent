@@ -153,3 +153,16 @@ func TestPurgeAPIKey(t *testing.T) {
 		t.Errorf("a create of this process must not purge: %v %v", err, deleted)
 	}
 }
+
+func TestClusterPath(t *testing.T) {
+	spec := adoptable["confluent_kafka_cluster"]
+	if got := spec.path(map[string]any{"environment": []any{map[string]any{"id": "env-1"}}}); got != "/cmk/v2/clusters?environment=env-1" {
+		t.Errorf("path = %q", got)
+	}
+	if got := spec.path(map[string]any{}); got != "" {
+		t.Errorf("without an environment there is nothing to look up: %q", got)
+	}
+	if spec.purge {
+		t.Error("clusters are adopted, not purged")
+	}
+}

@@ -12,14 +12,16 @@
 #               a selector that matches nothing leaves the MR not Ready and creates nothing
 #   restart-sa  like restart, for a ServiceAccount (the adoption works for more than one kind)
 #   restart-key like restart, for a Cloud API key: a lost key must not leak, the retry makes ONE key with its secret
+#   restart-cluster like restart, for a Basic cluster (costs a few cents: the cluster lives a few minutes; needs a
+#               payment method). Not part of "all"; run it by name.
 #   noterraform no process named terraform among the provider process and its children, while it works
 #
-# Usage: extras.sh [isolation|rotation|selector|drain|restart|restart-sa|restart-key|noterraform|all]   (default all)
+# Usage: extras.sh [isolation|rotation|selector|drain|restart|restart-sa|restart-key|restart-cluster|noterraform|all]   (default all)
 # Needs what block1.sh needs and the provider running as a host process (run-provider.sh start).
 # Always ends with cleanup.sh. Writes results/extras-<time>.md.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); . "$HERE/lib.sh"; need_creds
-WHAT=${1:-all}; [ "$WHAT" = all ] && WHAT="isolation rotation selector drain restart restart-sa noterraform"
+WHAT=${1:-all}; [ "$WHAT" = all ] && WHAT="isolation rotation selector drain restart restart-sa restart-key noterraform"
 TIMEOUT=${BLOCK_TIMEOUT:-300}; PIDF=${PC_STATE:-$HOME/.local/state/pc-campaign}/provider.pid
 OUT=$HERE/results/extras-$(date +%Y%m%d-%H%M%S).md; mkdir -p "$HERE/results"; FAILED=0
 printf '| Test | Result | Note |\n|---|---|---|\n' > "$OUT"
@@ -181,6 +183,28 @@ if [[ " $WHAT " == *" restart-key "* ]]; then
   else res "restart-key: setup" FAIL "ServiceAccount not Ready after ${TIMEOUT}s"; fi
   $KCTL -n campaign delete "$SACRD/pc-campaign-rks" --wait=false >/dev/null 2>&1
   wait_for "$TIMEOUT" eval '! $KCTL -n campaign get "$SACRD/pc-campaign-rks" >/dev/null 2>&1'
+fi
+
+if [[ " $WHAT " == *" restart-cluster "* ]]; then
+  log "=== restart during reconcile (Basic cluster) ==="
+  CLCRD=$(crds_of Cluster | grep '\.m\.crossplane\.io$' | head -1)
+  cl_ready() { [ "$($KCTL -n campaign get "$CLCRD/pc-campaign-rcl" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
+  env_mf campaign pc-campaign-rce campaign | $KCTL apply -f - >/dev/null
+  if wait_for "$TIMEOUT" is_ready campaign pc-campaign-rce; then
+    envid=$($KCTL -n campaign get "$ENVCRD/pc-campaign-rce" -o jsonpath='{.metadata.annotations.crossplane\.io/external-name}')
+    count_cl() { list_all "/cmk/v2/clusters?environment=$envid" | jq -r 'select(.spec.display_name=="pc-campaign-rcl")|.id' | wc -l; }
+    { head_m Cluster pc-campaign-rcl; printf '    displayName: pc-campaign-rcl\n    availability: SINGLE_ZONE\n    cloud: %s\n    region: %s\n    basic:\n      - {}\n    environment:\n      - idRef: {name: pc-campaign-rce}\n' "${CLOUD:-AWS}" "${REGION:-us-east-2}"; } | $KCTL apply -f - >/dev/null
+    sleep "${RESTART_AFTER:-1}"; kill -9 "$(cat "$PIDF")" 2>/dev/null; rm -f "$PIDF"; log "provider killed (kill -9)"
+    sleep 3; "$HERE/run-provider.sh" start >/dev/null
+    if wait_for "${CLUSTER_TIMEOUT:-900}" cl_ready; then
+      n=$(count_cl)
+      [ "$n" = 1 ] && res "restart-cluster: MR Ready after a kill during Create, exactly one cluster in Confluent" PASS || res "restart-cluster: after a kill during Create" FAIL "$n clusters named pc-campaign-rcl (expected 1)"
+    else res "restart-cluster: MR Ready after a kill during Create" FAIL "not Ready after ${CLUSTER_TIMEOUT:-900}s ($(count_cl) clusters): $($KCTL -n campaign get "$CLCRD/pc-campaign-rcl" -o jsonpath='{.status.conditions[?(@.type=="Synced")].message}' | cut -c1-400)"; fi
+    $KCTL -n campaign delete "$CLCRD/pc-campaign-rcl" --wait=false >/dev/null 2>&1
+    wait_for "${CLUSTER_TIMEOUT:-900}" eval '! $KCTL -n campaign get "$CLCRD/pc-campaign-rcl" >/dev/null 2>&1'
+  else res "restart-cluster: setup" FAIL "Environment not Ready after ${TIMEOUT}s"; fi
+  $KCTL -n campaign delete "$ENVCRD/pc-campaign-rce" --wait=false >/dev/null 2>&1
+  wait_for "$TIMEOUT" eval '! $KCTL -n campaign get "$ENVCRD/pc-campaign-rce" >/dev/null 2>&1'
 fi
 
 if [[ " $WHAT " == *" noterraform "* ]] && [ "${NT:-}" != done ]; then

@@ -55,6 +55,14 @@ var adoptable = map[string]struct {
 	"confluent_environment":       {path: func(map[string]any) string { return "/org/v2/environments" }},
 	"confluent_service_account":   {path: func(map[string]any) string { return "/iam/v2/service-accounts" }},
 	"confluent_identity_provider": {path: func(map[string]any) string { return "/iam/v2/identity-providers" }},
+	// the API keeps both of two identical creates (202 twice, two clusters), so the one of the interrupted create must be
+	// taken over before the retry makes a second, billed cluster
+	"confluent_kafka_cluster": {path: func(p map[string]any) string {
+		if e := firstID(p["environment"]); e != "" {
+			return "/cmk/v2/clusters?environment=" + url.QueryEscape(e)
+		}
+		return ""
+	}},
 	"confluent_api_key": {
 		purge: true,
 		path: func(p map[string]any) string {
@@ -67,8 +75,11 @@ var adoptable = map[string]struct {
 	},
 }
 
-func ownerID(p map[string]any) string {
-	if l, ok := p["owner"].([]any); ok && len(l) > 0 {
+func ownerID(p map[string]any) string { return firstID(p["owner"]) }
+
+// firstID returns the id of the first block of a Terraform list of blocks such as environment or owner.
+func firstID(v any) string {
+	if l, ok := v.([]any); ok && len(l) > 0 {
 		if m, ok := l[0].(map[string]any); ok {
 			id, _ := m["id"].(string)
 			return id
