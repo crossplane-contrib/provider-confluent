@@ -10,6 +10,10 @@
 #   CLOUD / REGION                 default AWS / us-east-2 (as in examples/*/getting-started)
 #   REST_ENDPOINT_OVERRIDE=<url>   rehearsal against hack/bench/mock.py only: use this as the Kafka REST endpoint
 #
+#   RESTART_TESTS=1                also: what the Kafka REST API does when a topic or ACL create arrives twice, and the
+#                                  provider is killed (kill -9) 1 s after a KafkaTopic and a KafkaACL were applied; after the
+#                                  restart both must be Ready with exactly one topic and one ACL in Kafka
+#
 # Usage: block2.sh [cluster|namespaced|both]    (default cluster)
 # Needs what block1.sh needs, plus the provider running (run-provider.sh start). The Kafka and Schema Registry
 # keys are read from the connection secrets of the APIKey resources into shell variables, never printed.
@@ -150,6 +154,41 @@ run_scope() {
     wait_for "$TIMEOUT" eval "! $KCTL get $itarget >/dev/null 2>&1" || res KafkaTopic "$SCOPE" "Delete (imported)" FAIL "MR still there"
     kapi GET "$REST/kafka/v3/clusters/$CID/topics/$itopic" >/dev/null; [ $? = 44 ] && res KafkaTopic "$SCOPE" "Delete (imported)" PASS || res KafkaTopic "$SCOPE" "Delete (imported)" FAIL "topic still in Kafka"
   elif [ $ok = 1 ]; then res KafkaTopic "$SCOPE" Create FAIL "Kafka key not readable from its connection secret"; fi
+
+  # --- restart safety of topic and ACL (RESTART_TESTS=1)
+  if [ "${RESTART_TESTS:-0}" = 1 ] && [ $ok = 1 ] && use_key "$SCOPE" "$(nm key-kafka)"; then
+    local PIDF=${PC_STATE:-$HOME/.local/state/pc-campaign}/provider.pid sa_id2; sa_id2=$(ext sa)
+    kraw() { local o; o=$(printf 'user = "%s:%s"\n' "$KKEY" "$KSEC" | curl -sS -K - -X "$1" -H 'Content-Type: application/json' ${3:+-d "$3"} -w '\n%{http_code}' "$2") || { echo 000; return; }; printf '%s' "${o##*$'\n'}"; }
+    # the same create twice: 409 means a retry is harmless, 2xx twice means a second object or a no-op
+    local dt="$PREFIX-b2-dup-$SFX" a1 a2 b1 b2 ACLB
+    a1=$(kraw POST "$REST/kafka/v3/clusters/$CID/topics" "{\"topic_name\":\"$dt\",\"partitions_count\":1}"); a2=$(kraw POST "$REST/kafka/v3/clusters/$CID/topics" "{\"topic_name\":\"$dt\",\"partitions_count\":1}")
+    res KafkaTopic "$SCOPE" "Same create twice (REST)" INFO "1st=$a1 2nd=$a2"
+    ACLB="{\"resource_type\":\"TOPIC\",\"resource_name\":\"$dt\",\"pattern_type\":\"LITERAL\",\"principal\":\"User:$sa_id2\",\"host\":\"*\",\"operation\":\"DESCRIBE\",\"permission\":\"ALLOW\"}"
+    b1=$(kraw POST "$REST/kafka/v3/clusters/$CID/acls" "$ACLB"); b2=$(kraw POST "$REST/kafka/v3/clusters/$CID/acls" "$ACLB")
+    res KafkaACL "$SCOPE" "Same create twice (REST)" INFO "1st=$b1 2nd=$b2 acls afterwards: $(kapi GET "$REST/kafka/v3/clusters/$CID/acls?resource_type=TOPIC&resource_name=$dt&principal=User:$sa_id2&operation=DESCRIBE" | jq '.data|length')"
+    kraw DELETE "$REST/kafka/v3/clusters/$CID/acls?resource_type=TOPIC&resource_name=$dt&pattern_type=LITERAL&principal=User:$sa_id2&host=*&operation=DESCRIBE&permission=ALLOW" >/dev/null
+    kraw DELETE "$REST/kafka/v3/clusters/$CID/topics/$dt" >/dev/null
+    # the kill
+    local rt="$PREFIX-b2-rt-$SFX" ra="$PREFIX-b2-ra-$SFX" tres ares
+    tres=$(crd KafkaTopic); ares=$(crd KafkaACL)
+    local ttarget atarget; ttarget=$([ "$SCOPE" = cluster ] && echo "$tres/$rt" || echo "-n campaign $tres/$rt"); atarget=$([ "$SCOPE" = cluster ] && echo "$ares/$ra" || echo "-n campaign $ares/$ra")
+    { mf topic "$REST" | sed -e "s/^  name: .*/  name: $rt/" -e "s/topicName: .*/topicName: $rt/"
+      echo '---'
+      mf acl "$REST" | sed -e "s/^  name: .*/  name: $ra/" -e "s/operation: READ/operation: WRITE/"; } | $KCTL apply -f - >/dev/null
+    sleep "${RESTART_AFTER:-1}"; kill -9 "$(cat "$PIDF")" 2>/dev/null; rm -f "$PIDF"; log "provider killed (kill -9)"
+    sleep 3; "$HERE/run-provider.sh" start >/dev/null
+    why() { $KCTL get $1 -o jsonpath='{range .status.conditions[*]}{.type}={.status}/{.reason} {.message}; {end} external-name={.metadata.annotations.crossplane\.io/external-name}' 2>/dev/null | cut -c1-420; }
+    rt_ready() { [ "$($KCTL get $1 -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
+    if wait_for "$TIMEOUT" rt_ready $ttarget; then
+      kapi GET "$REST/kafka/v3/clusters/$CID/topics/$rt" >/dev/null && res KafkaTopic "$SCOPE" "Restart during Create" PASS "Ready, topic exists once" || res KafkaTopic "$SCOPE" "Restart during Create" FAIL "Ready but the topic is not in Kafka"
+    else res KafkaTopic "$SCOPE" "Restart during Create" FAIL "not Ready after ${TIMEOUT}s: $(why "$ttarget")"; fi
+    if wait_for "$TIMEOUT" rt_ready $atarget; then
+      n=$(kapi GET "$REST/kafka/v3/clusters/$CID/acls?resource_type=TOPIC&resource_name=$(nm topic)&principal=User:$sa_id2&operation=WRITE" | jq '.data|length')
+      [ "$n" = 1 ] && res KafkaACL "$SCOPE" "Restart during Create" PASS "Ready, one ACL" || res KafkaACL "$SCOPE" "Restart during Create" FAIL "Ready but $n ACLs in Kafka (expected 1)"
+    else res KafkaACL "$SCOPE" "Restart during Create" FAIL "not Ready after ${TIMEOUT}s: $(why "$atarget")"; fi
+    $KCTL delete $atarget $ttarget --wait=false >/dev/null 2>&1
+    wait_for "$TIMEOUT" eval "! $KCTL get $atarget >/dev/null 2>&1 && ! $KCTL get $ttarget >/dev/null 2>&1" || res KafkaTopic "$SCOPE" "Delete (restart test)" FAIL "MR still there"
+  fi
 
   # --- Schema Registry: belongs to the environment, may take a while after the first cluster
   if [ $ok = 1 ]; then
