@@ -97,7 +97,8 @@ reconcile recovers the resource instead of creating it twice:
 
 | Resource | Recovery |
 |---|---|
-| Environment, service account, identity provider, Kafka cluster | adopted by name, if created after the attempt started and unique |
+| Environment, service account, Kafka cluster | adopted by name, if created after the attempt started and unique |
+| Identity provider | adopted by name and JWKS URI, if exactly one matches (Confluent reuses the ID and creation time of an earlier provider with the same JWKS URI, so the creation time cannot be used) |
 | Cloud API key | leftover key with the same name and owner is deleted, a new one is created (the secret of the lost key cannot be recovered) |
 | Role binding, Kafka ACL | nothing needed, the create is idempotent |
 | Kafka topic | **not adopted** |
