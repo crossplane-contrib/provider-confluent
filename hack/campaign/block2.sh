@@ -284,6 +284,20 @@ run_scope() {
         wait_for 180 schema_v2 && res Schema "$SCOPE" Update PASS "version 2" || res Schema "$SCOPE" Update FAIL "version 2 not registered"
         delete_mr schema Schema "$TIMEOUT" && { v=$(kapi GET "$SRREST/subjects/$subj/versions/latest" | jq -r .version 2>/dev/null)
           [ "$v" = 1 ] || [ -z "$v" ] && res Schema "$SCOPE" Delete PASS "latest version removed (now: ${v:-none}); older versions stay, as in the Terraform provider" || res Schema "$SCOPE" Delete FAIL "latest version is still $v"; }
+        if [ "${RESTART_TESTS:-0}" = 1 ]; then
+          # restart: the provider is killed right after a Schema is applied; registering the same schema twice gives the same ID, so the retry must end Ready with one version
+          local rs="$PREFIX-b2-rs-$SFX" rsres rsg PIDFS=${PC_STATE:-$HOME/.local/state/pc-campaign}/provider.pid; rsres=$(crd Schema); rsg=$([ "$SCOPE" = cluster ] && echo "$rsres/$rs" || echo "-n campaign $rsres/$rs")
+          mf schema "$SRID" "$SRREST" "$SCHEMA1" | sed -e "s/^  name: .*/  name: $rs/" -e "s/subjectName: .*/subjectName: $rs-value/" | $KCTL apply -f - >/dev/null
+          sleep "${RESTART_AFTER:-1}"; kill -9 "$(cat "$PIDFS")" 2>/dev/null; rm -f "$PIDFS"; log "provider killed (kill -9)"; sleep 3; "$HERE/run-provider.sh" start >/dev/null
+          rs_ready() { [ "$($KCTL get $rsg -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
+          if wait_for "$TIMEOUT" rs_ready; then
+            nv=$(kapi GET "$SRREST/subjects/$rs-value/versions" | jq 'length')
+            [ "$nv" = 1 ] && res Schema "$SCOPE" "Restart during Create" PASS "Ready, one version" || res Schema "$SCOPE" "Restart during Create" FAIL "Ready but $nv versions (expected 1)"
+          elif [[ "$($KCTL get $rsg -o jsonpath='{range .status.conditions[*]}{.message}; {end}' 2>/dev/null)" == *"cannot determine creation result"* ]]; then
+            res Schema "$SCOPE" "Restart during Create" INFO "kill hit the window between pending and succeeded"; $KCTL annotate $rsg crossplane.io/external-create-pending- >/dev/null
+          else res Schema "$SCOPE" "Restart during Create" FAIL "not Ready after ${TIMEOUT}s: $($KCTL get $rsg -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.message}; {end}' | cut -c1-300)"; fi
+          $KCTL delete $rsg --wait=false >/dev/null 2>&1; wait_for "$TIMEOUT" eval "! $KCTL get $rsg >/dev/null 2>&1" || res Schema "$SCOPE" "Delete (restart test)" FAIL "MR still there"
+        fi
         if [ "${GAPS:-1}" = 1 ]; then
           # Import: the latest version (1 after the delete above) is taken over with external-name <SR id>/<subject>/latest
           local isc="$PREFIX-b2-sci-$SFX" iscres iscg; iscres=$(crd Schema); iscg=$([ "$SCOPE" = cluster ] && echo "$iscres/$isc" || echo "-n campaign $iscres/$isc")

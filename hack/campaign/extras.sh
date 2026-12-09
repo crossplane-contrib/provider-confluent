@@ -217,11 +217,14 @@ fi
 if [[ " $WHAT " == *" certs "* ]]; then
   log "=== CertificateAuthority and CertificatePool ==="
   ca=pc-campaign-ca1; cp=pc-campaign-cp1; ca2=pc-campaign-ca2; cp2=pc-campaign-cp2
-  tmp=$(mktemp -d); openssl req -x509 -newkey rsa:2048 -nodes -keyout "$tmp/k.pem" -subj "/CN=pc-campaign-ca" -days 3 -out "$tmp/ca.pem" >/dev/null 2>&1
-  [ -s "$tmp/ca.pem" ] || { res "certs: throw-away CA" FAIL "openssl produced nothing"; rm -rf "$tmp"; WHAT=${WHAT/certs/}; }
-  if [ -s "$tmp/ca.pem" ]; then
-    $KCTL -n campaign create secret generic pc-campaign-ca-pem --from-file=ca.pem="$tmp/ca.pem" --dry-run=client -o yaml | $KCTL apply -f - >/dev/null; rm -rf "$tmp"
-    ca_mf() { { head_m CertificateAuthority $1; printf '    displayName: %s\n    description: campaign\n    certificateChainFilename: ca.pem\n    certificateChainSecretRef: {name: pc-campaign-ca-pem, key: ca.pem}\n' $1; } | $KCTL apply -f - >/dev/null; }
+  tmp=$(mktemp -d); run=$(date +%H%M%S)
+  # Confluent refuses a second active authority with the same certificate (409), and it seems also with the same subject:
+  # every authority of this test gets its own key and subject
+  for n in 1 2; do openssl req -x509 -newkey rsa:2048 -nodes -keyout "$tmp/k$n.pem" -subj "/CN=pc-campaign-ca-$run-$n" -days 3 -out "$tmp/ca$n.pem" >/dev/null 2>&1; done
+  [ -s "$tmp/ca1.pem" ] && [ -s "$tmp/ca2.pem" ] || { res "certs: throw-away CA" FAIL "openssl produced nothing"; rm -rf "$tmp"; WHAT=${WHAT/certs/}; }
+  if [ -s "$tmp/ca1.pem" ]; then
+    for n in 1 2; do $KCTL -n campaign create secret generic pc-campaign-ca-pem$n --from-file=ca.pem="$tmp/ca$n.pem" --dry-run=client -o yaml | $KCTL apply -f - >/dev/null; done; rm -rf "$tmp"
+    ca_mf() { { head_m CertificateAuthority $1; printf '    displayName: %s\n    description: campaign\n    certificateChainFilename: ca.pem\n    certificateChainSecretRef: {name: pc-campaign-ca-pem%s, key: ca.pem}\n' $1 "${1: -1}"; } | $KCTL apply -f - >/dev/null; }
     cp_mf() { { head_m CertificatePool $1; printf '    displayName: %s\n    description: campaign\n    externalIdentifier: CN\n    filter: CN == "pc-campaign"\n    certificateAuthority:\n      - idRef: {name: %s}\n' $1 $2; } | $KCTL apply -f - >/dev/null; }
     count_ca() { list_all /iam/v2/certificate-authorities | jq -r --arg n "$1" 'select(.display_name==$n)|.id' | wc -l; }
     extn() { $KCTL -n campaign get "$(crds_of "$1" | grep '\.m\.crossplane\.io$' | head -1)/$2" -o jsonpath='{.metadata.annotations.crossplane\.io/external-name}'; }
@@ -245,11 +248,15 @@ if [[ " $WHAT " == *" certs "* ]]; then
       if wait_for "$TIMEOUT" mrready CertificatePool $cp2; then
         n=$(list_all "/iam/v2/certificate-authorities/$caid/identity-pools" | jq -r --arg n "$cp2" 'select(.display_name==$n)|.id' | wc -l)
         [ "$n" = 1 ] && res "certs: CertificatePool Ready after a kill during Create, exactly one in Confluent" PASS || res "certs: CertificatePool after a kill during Create" FAIL "$n pools named $cp2 (expected 1)"
+      elif [[ "$(mrwhy CertificatePool $cp2)" == *"cannot determine creation result"* ]]; then
+        # the kill fell between the two bookkeeping writes of crossplane-runtime: known limitation, see the README
+        res "certs: CertificatePool after a kill during Create" INFO "kill hit the window between pending and succeeded: $(mrwhy CertificatePool $cp2)"
+        $KCTL -n campaign annotate "$(crds_of CertificatePool | grep '\.m\.crossplane\.io$' | head -1)/$cp2" crossplane.io/external-create-pending- >/dev/null
       else res "certs: CertificatePool Ready after a kill during Create" FAIL "not Ready after ${TIMEOUT}s: $(mrwhy CertificatePool $cp2)"; fi
       mrdel CertificatePool $cp2
     else res "certs: CertificateAuthority Ready after a kill during Create" FAIL "not Ready after ${TIMEOUT}s ($(count_ca $ca2) authorities): $(mrwhy CertificateAuthority $ca2)"; fi
     mrdel CertificateAuthority $ca2
-    $KCTL -n campaign delete secret pc-campaign-ca-pem --ignore-not-found >/dev/null 2>&1
+    $KCTL -n campaign delete secret pc-campaign-ca-pem1 pc-campaign-ca-pem2 --ignore-not-found >/dev/null 2>&1
   fi
 fi
 

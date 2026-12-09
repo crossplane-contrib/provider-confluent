@@ -39,8 +39,8 @@ const (
 
 // adoptable lists the Terraform resource types that can be recovered after an interrupted create.
 //
-//   - adopt: the name is unique in the API (a second create answers 409), so the resource that the interrupted create
-//     made is taken over.
+//   - adopt: the name is unique in the API (a second create answers 409) or, for pools, at least the one new object
+//     with the name is the one of the interrupted create, so it is taken over.
 //   - purge: the API accepts the same create twice and keeps both (API keys: 202 twice, two keys). The secret of a key
 //     is shown only in the answer of the create, so a key whose answer was lost is useless. It is deleted, and the
 //     retry creates a new one.
@@ -60,6 +60,23 @@ var adoptable = map[string]struct {
 	"confluent_environment":       {path: func(map[string]any) string { return "/org/v2/environments" }},
 	"confluent_service_account":   {path: func(map[string]any) string { return "/iam/v2/service-accounts" }},
 	"confluent_identity_provider": {path: func(map[string]any) string { return "/iam/v2/identity-providers" }, anyAge: true},
+	// the API refuses the same certificate twice (409), so the authority of the interrupted create is the one with the
+	// name; like identity providers it may keep the ID and creation time of an earlier object, so the age is not used
+	"confluent_certificate_authority": {path: func(map[string]any) string { return "/iam/v2/certificate-authorities" }, anyAge: true},
+	// pool names are not unique (checked against the real API: the same create twice makes two pools), so the pool of
+	// the interrupted create is taken over, or the retry would make a second one
+	"confluent_identity_pool": {path: func(p map[string]any) string {
+		if id := firstID(p["identity_provider"]); id != "" {
+			return "/iam/v2/identity-providers/" + url.PathEscape(id) + "/identity-pools"
+		}
+		return ""
+	}},
+	"confluent_certificate_pool": {path: func(p map[string]any) string {
+		if id := firstID(p["certificate_authority"]); id != "" {
+			return "/iam/v2/certificate-authorities/" + url.PathEscape(id) + "/identity-pools"
+		}
+		return ""
+	}},
 	// the API keeps both of two identical creates (202 twice, two clusters), so the one of the interrupted create must be
 	// taken over before the retry makes a second, billed cluster
 	"confluent_kafka_cluster": {path: func(p map[string]any) string {
