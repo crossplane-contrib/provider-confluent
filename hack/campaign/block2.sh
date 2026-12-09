@@ -131,6 +131,23 @@ run_scope() {
   [ -n "$CID" ] && [ -n "$REST" ] && [ -n "$CRN" ] || { res Cluster "$SCOPE" Observe FAIL "id, restEndpoint or rbacCrn missing in status"; ok=0; }
   if [ $ok = 1 ]; then
     [ "$(api GET "/cmk/v2/clusters/$CID?environment=$ENV_ID" | jq -r '.spec.display_name')" = "$(nm cluster)" ] && res Cluster "$SCOPE" Observe PASS || res Cluster "$SCOPE" Observe FAIL "name in the API differs"
+    if [ $B3 = 0 ] && [ "${GAPS:-1}" = 1 ]; then
+      # Update: the display name changes in place
+      local newname="$(nm cluster)-renamed"
+      $KCTL patch $(mr cluster) --type=merge -p "{\"spec\":{\"forProvider\":{\"displayName\":\"$newname\"}}}" >/dev/null
+      cl_renamed() { [ "$(api GET "/cmk/v2/clusters/$CID?environment=$ENV_ID" | jq -r '.spec.display_name')" = "$newname" ]; }
+      wait_for "$CL_TIMEOUT" cl_renamed && res Cluster "$SCOPE" Update PASS "display name changed in place, same cluster id" || res Cluster "$SCOPE" Update FAIL "display name not changed in Confluent"
+      # Import: a second MR with external-name <cluster id>, observe only, so its delete cannot remove the cluster
+      local icl="$PREFIX-b2-cli-$SFX" iclres iclg; iclres=$(crd Cluster); iclg=$([ "$SCOPE" = cluster ] && echo "$iclres/$icl" || echo "-n campaign $iclres/$icl")
+      mf cluster | sed -e "s/^  name: .*/  name: $icl/" -e "s/displayName: .*/displayName: $newname/" -e "s#^  labels:#  annotations: {crossplane.io/external-name: $CID}\n  labels:#" -e 's/^spec:/spec:\n  managementPolicies: ["Observe"]/' | $KCTL apply -f - >/dev/null
+      cli_ok() { [ "$($KCTL get $iclg -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
+      if wait_for "$TIMEOUT" cli_ok && [ "$($KCTL get $iclg -o jsonpath='{.status.atProvider.id}')" = "$CID" ]; then
+        n=$(list_all "/cmk/v2/clusters?environment=$ENV_ID" | jq -s 'map(select(.spec.display_name|startswith("pc-campaign")))|length')
+        [ "$n" = 1 ] && res Cluster "$SCOPE" Import PASS "second MR observes the same cluster ($CID), no second cluster" || res Cluster "$SCOPE" Import FAIL "$n clusters with the prefix in the environment"
+      else res Cluster "$SCOPE" Import FAIL "not Ready or other id: $($KCTL get $iclg -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.message}; {end}' | cut -c1-300)"; fi
+      $KCTL delete $iclg --wait=false >/dev/null 2>&1; wait_for "$TIMEOUT" eval "! $KCTL get $iclg >/dev/null 2>&1" || res Cluster "$SCOPE" "Delete (imported)" FAIL "MR still there"
+      api GET "/cmk/v2/clusters/$CID?environment=$ENV_ID" >/dev/null && res Cluster "$SCOPE" "Delete (imported)" PASS "observe-only MR gone, cluster still there" || res Cluster "$SCOPE" "Delete (imported)" FAIL "the cluster was deleted with the imported MR"
+    fi
     # --- Kafka admin key and role binding
     apply "rb-kafka $CRN" key-kafka
     wait_ready rb-kafka "$TIMEOUT" RoleBinding; wait_ready key-kafka "$TIMEOUT" "APIKey (Kafka)" || ok=0
@@ -152,6 +169,20 @@ run_scope() {
       && [ "$(kapi GET "$REST/kafka/v3/clusters/$CID/topics/$topic/configs/retention.ms" | jq -r .value)" = 86400000 ]; }
     wait_for 180 topic_updated && res KafkaTopic "$SCOPE" Update PASS "2 partitions, retention.ms 86400000" || res KafkaTopic "$SCOPE" Update FAIL "not applied in Kafka"
     res KafkaACL "$SCOPE" Update SKIP "ACL fields cannot be changed in place"
+    if [ "${GAPS:-1}" = 1 ]; then
+      # ACL import: an ACL created through the REST API, taken over with external-name <cluster>/<TYPE>#<name>#<pattern>#<principal>#<host>#<operation>#<permission>
+      local iacl="$PREFIX-b2-acli-$SFX" aid; aid="TOPIC#$topic#LITERAL#User:$sa_id#*#DELETE#ALLOW"
+      kapi POST "$REST/kafka/v3/clusters/$CID/acls" "{\"resource_type\":\"TOPIC\",\"resource_name\":\"$topic\",\"pattern_type\":\"LITERAL\",\"principal\":\"User:$sa_id\",\"host\":\"*\",\"operation\":\"DELETE\",\"permission\":\"ALLOW\"}" >/dev/null || res KafkaACL "$SCOPE" Import FAIL "could not create the ACL through the REST API"
+      local iaclres iaclg; iaclres=$(crd KafkaACL); iaclg=$([ "$SCOPE" = cluster ] && echo "$iaclres/$iacl" || echo "-n campaign $iaclres/$iacl")
+      mf acl "$REST" | sed -e "s/^  name: .*/  name: $iacl/" -e "s/operation: READ/operation: DELETE/" -e "s|^  labels:|  annotations: {crossplane.io/external-name: $CID/$aid}\n  labels:|" | $KCTL apply -f - >/dev/null
+      acli_ok() { [ "$($KCTL get $iaclg -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
+      if wait_for "$TIMEOUT" acli_ok; then
+        n=$(kapi GET "$REST/kafka/v3/clusters/$CID/acls?resource_type=TOPIC&resource_name=$topic&principal=User:$sa_id&operation=DELETE" | jq '.data|length')
+        [ "$n" = 1 ] && res KafkaACL "$SCOPE" Import PASS "taken over, still one ACL" || res KafkaACL "$SCOPE" Import FAIL "$n ACLs in Kafka (expected 1)"
+      else res KafkaACL "$SCOPE" Import FAIL "not Ready: $($KCTL get $iaclg -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.message}; {end}' | cut -c1-300)"; fi
+      $KCTL delete $iaclg --wait=false >/dev/null 2>&1; wait_for "$TIMEOUT" eval "! $KCTL get $iaclg >/dev/null 2>&1" || res KafkaACL "$SCOPE" "Delete (imported)" FAIL "MR still there"
+      [ "$(kapi GET "$REST/kafka/v3/clusters/$CID/acls?resource_type=TOPIC&resource_name=$topic&principal=User:$sa_id&operation=DELETE" | jq '.data|length')" = 0 ] && res KafkaACL "$SCOPE" "Delete (imported)" PASS || res KafkaACL "$SCOPE" "Delete (imported)" FAIL "ACL still in Kafka"
+    fi
     # import: a topic created through the REST API is adopted unchanged
     local itopic="$PREFIX-b2-import-$SFX"
     kapi POST "$REST/kafka/v3/clusters/$CID/topics" "{\"topic_name\":\"$itopic\",\"partitions_count\":1}" >/dev/null || res KafkaTopic "$SCOPE" Import FAIL "could not create the topic through the REST API"
@@ -250,9 +281,17 @@ run_scope() {
         mf schema "$SRID" "$SRREST" "$SCHEMA2" | $KCTL apply -f - >/dev/null
         schema_v2() { [ "$(kapi GET "$SRREST/subjects/$subj/versions/latest" | jq -r .version)" = 2 ]; }
         wait_for 180 schema_v2 && res Schema "$SCOPE" Update PASS "version 2" || res Schema "$SCOPE" Update FAIL "version 2 not registered"
-        res Schema "$SCOPE" Import SKIP "import id of a schema not verified"
         delete_mr schema Schema "$TIMEOUT" && { v=$(kapi GET "$SRREST/subjects/$subj/versions/latest" | jq -r .version 2>/dev/null)
           [ "$v" = 1 ] || [ -z "$v" ] && res Schema "$SCOPE" Delete PASS "latest version removed (now: ${v:-none}); older versions stay, as in the Terraform provider" || res Schema "$SCOPE" Delete FAIL "latest version is still $v"; }
+        if [ "${GAPS:-1}" = 1 ]; then
+          # Import: the latest version (1 after the delete above) is taken over with external-name <SR id>/<subject>/latest
+          local isc="$PREFIX-b2-sci-$SFX" iscres iscg; iscres=$(crd Schema); iscg=$([ "$SCOPE" = cluster ] && echo "$iscres/$isc" || echo "-n campaign $iscres/$isc")
+          mf schema "$SRID" "$SRREST" "$SCHEMA1" | sed -e "s/^  name: .*/  name: $isc/" -e "s#^  labels:#  annotations: {crossplane.io/external-name: $SRID/$subj/latest}\n  labels:#" | $KCTL apply -f - >/dev/null
+          sci_ok() { [ "$($KCTL get $iscg -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
+          if wait_for "$TIMEOUT" sci_ok && [ "$(kapi GET "$SRREST/subjects/$subj/versions/latest" | jq -r .version)" = 1 ]; then res Schema "$SCOPE" Import PASS "taken over with $SRID/$subj/latest, still version 1"
+          else res Schema "$SCOPE" Import FAIL "not Ready or version changed: $($KCTL get $iscg -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.message}; {end}' | cut -c1-300)"; fi
+          $KCTL delete $iscg --wait=false >/dev/null 2>&1; wait_for "$TIMEOUT" eval "! $KCTL get $iscg >/dev/null 2>&1" || res Schema "$SCOPE" "Delete (imported)" FAIL "MR still there"
+        else res Schema "$SCOPE" Import SKIP "GAPS=0"; fi
       else res Schema "$SCOPE" Create FAIL "SR key not readable from its connection secret"; fi
       delete_mr key-sr "APIKey (SR)" "$TIMEOUT"; delete_mr rb-sr "RoleBinding (SR)" "$TIMEOUT"
     else res Schema "$SCOPE" Create SKIP "no Schema Registry in the environment after ${SR_TIMEOUT}s"; fi
