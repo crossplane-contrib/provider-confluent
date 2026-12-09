@@ -192,7 +192,8 @@ run_scope() {
     { mf topic "$REST" | sed -e "s/^  name: .*/  name: $itopic/" -e "s/topicName: .*/topicName: $itopic/" -e "s#^  labels:#  annotations: {crossplane.io/external-name: $CID/$itopic}\n  labels:#"; } | $KCTL apply -f - >/dev/null
     local ires; ires=$(crd KafkaTopic); local itarget; itarget=$([ "$SCOPE" = cluster ] && echo "$ires/$itopic" || echo "-n campaign $ires/$itopic")
     imp_ok() { [ "$($KCTL get $itarget -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
-    if wait_for "$TIMEOUT" imp_ok && [ "$(kapi GET "$REST/kafka/v3/clusters/$CID/topics/$itopic" | jq -r .partitions_count)" = 1 ]; then res KafkaTopic "$SCOPE" Import PASS; else res KafkaTopic "$SCOPE" Import FAIL "not adopted or changed"; fi
+    imp_parts() { [ "$(kapi GET "$REST/kafka/v3/clusters/$CID/topics/$itopic" | jq -r .partitions_count)" = 1 ]; }   # polled: a topic that was just created can answer with another count for a moment
+    if wait_for "$TIMEOUT" imp_ok && wait_for 60 imp_parts; then res KafkaTopic "$SCOPE" Import PASS; else res KafkaTopic "$SCOPE" Import FAIL "not adopted or changed: Ready=$($KCTL get $itarget -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null) partitions=$(kapi GET "$REST/kafka/v3/clusters/$CID/topics/$itopic" | jq -r .partitions_count)"; fi
     $KCTL delete $itarget --wait=false >/dev/null 2>&1
     wait_for "$TIMEOUT" eval "! $KCTL get $itarget >/dev/null 2>&1" || res KafkaTopic "$SCOPE" "Delete (imported)" FAIL "MR still there"
     kapi GET "$REST/kafka/v3/clusters/$CID/topics/$itopic" >/dev/null; [ $? = 44 ] && res KafkaTopic "$SCOPE" "Delete (imported)" PASS || res KafkaTopic "$SCOPE" "Delete (imported)" FAIL "topic still in Kafka"

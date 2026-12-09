@@ -166,3 +166,20 @@ func TestClusterPath(t *testing.T) {
 		t.Error("clusters are adopted, not purged")
 	}
 }
+
+func TestWithJWKS(t *testing.T) {
+	items := []apiItem{{ID: "op-1", DisplayName: "x", JWKSURI: "https://a/jwks"}, {ID: "op-2", DisplayName: "x", JWKSURI: "https://b/jwks"}}
+	if got := withJWKS(items, map[string]any{"jwks_uri": "https://a/jwks"}); len(got) != 1 || got[0].ID != "op-1" {
+		t.Errorf("withJWKS = %v, want only op-1", got)
+	}
+	if got := withJWKS(items, map[string]any{}); len(got) != 2 {
+		t.Errorf("without a JWKS URI in the spec all items stay, got %v", got)
+	}
+	// the creation time of such a provider is old: with since = zero it still matches
+	old := []apiItem{{ID: "op-1", DisplayName: "x", Metadata: struct {
+		CreatedAt time.Time `json:"created_at"`
+	}{CreatedAt: time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)}}}
+	if id, err := pickAdoptee(old, "x", time.Time{}); err != nil || id != "op-1" {
+		t.Errorf("pickAdoptee with since = zero = %q, %v", id, err)
+	}
+}

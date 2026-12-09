@@ -16,12 +16,16 @@
 #               payment method). Not part of "all"; run it by name.
 #   noterraform no process named terraform among the provider process and its children, while it works
 #
-# Usage: extras.sh [isolation|rotation|selector|drain|restart|restart-sa|restart-key|restart-cluster|noterraform|all]   (default all)
+#   restart-idp  like restart, for an IdentityProvider and then an IdentityPool of it (free)
+#   certs        CertificateAuthority and CertificatePool (free): create, observe in Confluent, delete, and a kill -9
+#                during the create of each (needs openssl for a throw-away self-signed CA). Not part of "all".
+#
+# Usage: extras.sh [isolation|rotation|selector|drain|restart|restart-sa|restart-key|restart-idp|certs|restart-cluster|noterraform|all]   (default all)
 # Needs what block1.sh needs and the provider running as a host process (run-provider.sh start).
 # Always ends with cleanup.sh. Writes results/extras-<time>.md.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); . "$HERE/lib.sh"; need_creds
-WHAT=${1:-all}; [ "$WHAT" = all ] && WHAT="isolation rotation selector drain restart restart-sa restart-key noterraform"
+WHAT=${1:-all}; [ "$WHAT" = all ] && WHAT="isolation rotation selector drain restart restart-sa restart-key restart-idp noterraform"
 TIMEOUT=${BLOCK_TIMEOUT:-300}; PIDF=${PC_STATE:-$HOME/.local/state/pc-campaign}/provider.pid
 OUT=$HERE/results/extras-$(date +%Y%m%d-%H%M%S).md; mkdir -p "$HERE/results"; FAILED=0
 printf '| Test | Result | Note |\n|---|---|---|\n' > "$OUT"
@@ -183,6 +187,70 @@ if [[ " $WHAT " == *" restart-key "* ]]; then
   else res "restart-key: setup" FAIL "ServiceAccount not Ready after ${TIMEOUT}s"; fi
   $KCTL -n campaign delete "$SACRD/pc-campaign-rks" --wait=false >/dev/null 2>&1
   wait_for "$TIMEOUT" eval '! $KCTL -n campaign get "$SACRD/pc-campaign-rks" >/dev/null 2>&1'
+fi
+
+killp() { sleep "${RESTART_AFTER:-1}"; kill -9 "$(cat "$PIDF")" 2>/dev/null; rm -f "$PIDF"; log "provider killed (kill -9)"; sleep 3; "$HERE/run-provider.sh" start >/dev/null; }
+mrready() { [ "$($KCTL -n campaign get "$(crds_of "$1" | grep '\.m\.crossplane\.io$' | head -1)/$2" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
+mrwhy() { $KCTL -n campaign get "$(crds_of "$1" | grep '\.m\.crossplane\.io$' | head -1)/$2" -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.message}; {end}' 2>/dev/null | cut -c1-300; }
+mrdel() { local c; c=$(crds_of "$1" | grep '\.m\.crossplane\.io$' | head -1); $KCTL -n campaign delete "$c/$2" --wait=false >/dev/null 2>&1; wait_for "$TIMEOUT" eval "! $KCTL -n campaign get $c/$2 >/dev/null 2>&1"; }
+
+if [[ " $WHAT " == *" restart-idp "* ]]; then
+  log "=== restart during reconcile (IdentityProvider, IdentityPool) ==="
+  idp=pc-campaign-ridp; pool=pc-campaign-rpool
+  count_idp() { list_all /iam/v2/identity-providers | jq -r --arg n "$idp" 'select(.display_name==$n)|.id' | wc -l; }
+  { head_m IdentityProvider $idp; printf '    displayName: %s\n    description: restart test\n    issuer: https://token.actions.githubusercontent.com\n    jwksUri: https://token.actions.githubusercontent.com/.well-known/jwks\n' $idp; } | $KCTL apply -f - >/dev/null
+  killp
+  if wait_for "$TIMEOUT" mrready IdentityProvider $idp; then n=$(count_idp)
+    [ "$n" = 1 ] && res "restart-idp: IdentityProvider Ready after a kill during Create, exactly one in Confluent" PASS || res "restart-idp: IdentityProvider after a kill during Create" FAIL "$n identity providers named $idp (expected 1)"
+    idpid=$($KCTL -n campaign get "$(crds_of IdentityProvider | grep '\.m\.crossplane\.io$' | head -1)/$idp" -o jsonpath='{.metadata.annotations.crossplane\.io/external-name}')
+    count_pool() { list_all "/iam/v2/identity-providers/$idpid/identity-pools" | jq -r --arg n "$pool" 'select(.display_name==$n)|.id' | wc -l; }
+    { head_m IdentityPool $pool; printf '    displayName: %s\n    description: restart test\n    identityClaim: claims.sub\n    filter: claims.aud=="confluent"\n    identityProvider:\n      - idRef: {name: %s}\n' $pool $idp; } | $KCTL apply -f - >/dev/null
+    killp
+    if wait_for "$TIMEOUT" mrready IdentityPool $pool; then n=$(count_pool)
+      [ "$n" = 1 ] && res "restart-idp: IdentityPool Ready after a kill during Create, exactly one in Confluent" PASS || res "restart-idp: IdentityPool after a kill during Create" FAIL "$n identity pools named $pool (expected 1)"
+    else res "restart-idp: IdentityPool Ready after a kill during Create" FAIL "not Ready after ${TIMEOUT}s ($(count_pool) pools): $(mrwhy IdentityPool $pool)"; fi
+    mrdel IdentityPool $pool
+  else res "restart-idp: IdentityProvider Ready after a kill during Create" FAIL "not Ready after ${TIMEOUT}s ($(count_idp) providers): $(mrwhy IdentityProvider $idp)"; fi
+  mrdel IdentityProvider $idp
+fi
+
+if [[ " $WHAT " == *" certs "* ]]; then
+  log "=== CertificateAuthority and CertificatePool ==="
+  ca=pc-campaign-ca1; cp=pc-campaign-cp1; ca2=pc-campaign-ca2; cp2=pc-campaign-cp2
+  tmp=$(mktemp -d); openssl req -x509 -newkey rsa:2048 -nodes -keyout "$tmp/k.pem" -subj "/CN=pc-campaign-ca" -days 3 -out "$tmp/ca.pem" >/dev/null 2>&1
+  [ -s "$tmp/ca.pem" ] || { res "certs: throw-away CA" FAIL "openssl produced nothing"; rm -rf "$tmp"; WHAT=${WHAT/certs/}; }
+  if [ -s "$tmp/ca.pem" ]; then
+    $KCTL -n campaign create secret generic pc-campaign-ca-pem --from-file=ca.pem="$tmp/ca.pem" --dry-run=client -o yaml | $KCTL apply -f - >/dev/null; rm -rf "$tmp"
+    ca_mf() { { head_m CertificateAuthority $1; printf '    displayName: %s\n    description: campaign\n    certificateChainFilename: ca.pem\n    certificateChainSecretRef: {name: pc-campaign-ca-pem, key: ca.pem}\n' $1; } | $KCTL apply -f - >/dev/null; }
+    cp_mf() { { head_m CertificatePool $1; printf '    displayName: %s\n    description: campaign\n    externalIdentifier: CN\n    filter: CN == "pc-campaign"\n    certificateAuthority:\n      - idRef: {name: %s}\n' $1 $2; } | $KCTL apply -f - >/dev/null; }
+    count_ca() { list_all /iam/v2/certificate-authorities | jq -r --arg n "$1" 'select(.display_name==$n)|.id' | wc -l; }
+    extn() { $KCTL -n campaign get "$(crds_of "$1" | grep '\.m\.crossplane\.io$' | head -1)/$2" -o jsonpath='{.metadata.annotations.crossplane\.io/external-name}'; }
+    # plain create, observe, delete
+    ca_mf $ca
+    if wait_for "$TIMEOUT" mrready CertificateAuthority $ca; then
+      [ "$(count_ca $ca)" = 1 ] && res "certs: CertificateAuthority Create and Observe in Confluent" PASS "id $(extn CertificateAuthority $ca)" || res "certs: CertificateAuthority Observe" FAIL "$(count_ca $ca) authorities named $ca"
+      caid=$(extn CertificateAuthority $ca); cp_mf $cp $ca
+      if wait_for "$TIMEOUT" mrready CertificatePool $cp; then
+        n=$(list_all "/iam/v2/certificate-authorities/$caid/identity-pools" | jq -r --arg n "$cp" 'select(.display_name==$n)|.id' | wc -l)
+        [ "$n" = 1 ] && res "certs: CertificatePool Create and Observe in Confluent" PASS "id $(extn CertificatePool $cp)" || res "certs: CertificatePool Observe" FAIL "$n pools named $cp"
+      else res "certs: CertificatePool Create" FAIL "not Ready after ${TIMEOUT}s: $(mrwhy CertificatePool $cp)"; fi
+      mrdel CertificatePool $cp && res "certs: CertificatePool Delete" PASS || res "certs: CertificatePool Delete" FAIL "MR still there"
+    else res "certs: CertificateAuthority Create" FAIL "not Ready after ${TIMEOUT}s: $(mrwhy CertificateAuthority $ca)"; fi
+    mrdel CertificateAuthority $ca && { [ "$(count_ca $ca)" = 0 ] && res "certs: CertificateAuthority Delete" PASS || res "certs: CertificateAuthority Delete" FAIL "still in Confluent"; } || res "certs: CertificateAuthority Delete" FAIL "MR still there"
+    # kill -9 right after the apply
+    ca_mf $ca2; killp
+    if wait_for "$TIMEOUT" mrready CertificateAuthority $ca2; then n=$(count_ca $ca2)
+      [ "$n" = 1 ] && res "certs: CertificateAuthority Ready after a kill during Create, exactly one in Confluent" PASS || res "certs: CertificateAuthority after a kill during Create" FAIL "$n authorities named $ca2 (expected 1)"
+      caid=$(extn CertificateAuthority $ca2); cp_mf $cp2 $ca2; killp
+      if wait_for "$TIMEOUT" mrready CertificatePool $cp2; then
+        n=$(list_all "/iam/v2/certificate-authorities/$caid/identity-pools" | jq -r --arg n "$cp2" 'select(.display_name==$n)|.id' | wc -l)
+        [ "$n" = 1 ] && res "certs: CertificatePool Ready after a kill during Create, exactly one in Confluent" PASS || res "certs: CertificatePool after a kill during Create" FAIL "$n pools named $cp2 (expected 1)"
+      else res "certs: CertificatePool Ready after a kill during Create" FAIL "not Ready after ${TIMEOUT}s: $(mrwhy CertificatePool $cp2)"; fi
+      mrdel CertificatePool $cp2
+    else res "certs: CertificateAuthority Ready after a kill during Create" FAIL "not Ready after ${TIMEOUT}s ($(count_ca $ca2) authorities): $(mrwhy CertificateAuthority $ca2)"; fi
+    mrdel CertificateAuthority $ca2
+    $KCTL -n campaign delete secret pc-campaign-ca-pem --ignore-not-found >/dev/null 2>&1
+  fi
 fi
 
 if [[ " $WHAT " == *" restart-cluster "* ]]; then

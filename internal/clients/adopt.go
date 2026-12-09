@@ -44,17 +44,22 @@ const (
 //   - purge: the API accepts the same create twice and keeps both (API keys: 202 twice, two keys). The secret of a key
 //     is shown only in the answer of the create, so a key whose answer was lost is useless. It is deleted, and the
 //     retry creates a new one.
+//   - anyAge: the resource keeps the ID and the creation time of an earlier object when it is created again.
+//     Identity providers do: Confluent answers a create with the ID and created_at of the provider that had this
+//     JWKS URI before, even after it was deleted (checked against the real API, 2026-12-09). The creation time says
+//     nothing, so name and JWKS URI have to match instead.
 //
 // Role bindings need nothing: the same create twice answers 201 with the same ID, so the retry finds its binding.
 // Types whose natural key is not unique, or depends on other resources, are not listed.
 var adoptable = map[string]struct {
-	path  func(params map[string]any) string
-	purge bool
-	owner func(params map[string]any) string // must match when not empty
+	path   func(params map[string]any) string
+	purge  bool
+	anyAge bool
+	owner  func(params map[string]any) string // must match when not empty
 }{
 	"confluent_environment":       {path: func(map[string]any) string { return "/org/v2/environments" }},
 	"confluent_service_account":   {path: func(map[string]any) string { return "/iam/v2/service-accounts" }},
-	"confluent_identity_provider": {path: func(map[string]any) string { return "/iam/v2/identity-providers" }},
+	"confluent_identity_provider": {path: func(map[string]any) string { return "/iam/v2/identity-providers" }, anyAge: true},
 	// the API keeps both of two identical creates (202 twice, two clusters), so the one of the interrupted create must be
 	// taken over before the retry makes a second, billed cluster
 	"confluent_kafka_cluster": {path: func(p map[string]any) string {
@@ -100,6 +105,7 @@ func needsAdoption(mg resource.Managed) (time.Time, bool) {
 type apiItem struct {
 	ID          string   `json:"id"`
 	DisplayName string   `json:"display_name"`
+	JWKSURI     string   `json:"jwks_uri"` // identity providers
 	Spec        struct { // API keys keep these in spec
 		DisplayName string `json:"display_name"`
 		Owner       struct {
@@ -141,6 +147,21 @@ func pickAdoptee(items []apiItem, name string, since time.Time) (string, error) 
 	default:
 		return "", errors.Errorf("%d resources named %q were created since the interrupted create (%s); remove the duplicates or set the crossplane.io/external-name annotation yourself", len(ids), name, strings.Join(ids, ", "))
 	}
+}
+
+// withJWKS keeps the identity providers with the JWKS URI of the spec (all of them when the spec has none).
+func withJWKS(items []apiItem, params map[string]any) []apiItem {
+	want, _ := params["jwks_uri"].(string)
+	if want == "" {
+		return items
+	}
+	var out []apiItem
+	for _, it := range items {
+		if it.JWKSURI == want {
+			out = append(out, it)
+		}
+	}
+	return out
 }
 
 func listAll(ctx context.Context, hc *http.Client, base, path, key, secret string) ([]apiItem, error) {
@@ -265,6 +286,10 @@ func adopt(ctx context.Context, log logging.Logger, kube client.Client, ops *tjc
 			log.Info("Deleted the leftover of an interrupted create, the secret of it is lost", "kind", tf.GetTerraformResourceType(), "name", mg.GetName(), "id", id)
 		}
 		return nil
+	}
+	if spec.anyAge {
+		since = time.Time{}
+		items = withJWKS(items, params)
 	}
 	id, err := pickAdoptee(items, name, since)
 	if err != nil || id == "" {
