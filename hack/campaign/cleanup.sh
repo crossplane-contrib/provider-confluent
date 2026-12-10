@@ -5,7 +5,7 @@
 #      layer by layer, and waits until the provider has removed them
 #   2. asks the Confluent API for objects whose display name starts with
 #      "pc-campaign" (environments, service accounts, API keys, identity
-#      providers and pools, clusters). Anything found is an orphan: it is
+#      providers and pools, certificate authorities and pools, clusters). Anything found is an orphan: it is
 #      listed and the script exits 1.
 #
 # --delete-orphans   delete the orphans through the API (only objects whose
@@ -50,6 +50,13 @@ if [ -n "$IDPS" ]; then
     list_all "/iam/v2/identity-providers/$idp/identity-pools" | add identity-pool "/iam/v2/identity-providers/$idp/identity-pools/" >> "$ORPHANS"
   done
 fi
+CAS=$(list_all /iam/v2/certificate-authorities | mine)
+if [ -n "$CAS" ]; then
+  printf '%s\n' "$CAS" | add certificate-authority /iam/v2/certificate-authorities/ >> "$ORPHANS"
+  for ca in $(printf '%s\n' "$CAS" | jq -r .id); do
+    list_all "/iam/v2/certificate-authorities/$ca/identity-pools" | add certificate-pool "/iam/v2/certificate-authorities/$ca/identity-pools/" >> "$ORPHANS"
+  done
+fi
 list_all /org/v2/environments | mine | jq -r .id | while read -r env; do
   list_all "/cmk/v2/clusters?environment=$env" | add cluster /cmk/v2/clusters/ | sed "s/\$/?environment=$env/" >> "$ORPHANS"
 done
@@ -58,8 +65,8 @@ if [ ! -s "$ORPHANS" ]; then log "CLEAN: no object with prefix '$PREFIX' in Conf
 log "ORPHANS in Confluent (display name starts with '$PREFIX'):"
 column -t -s$'\t' "$ORPHANS" | sed 's/^/  /'
 [ $DELETE_ORPHANS = 1 ] || { log "run with --delete-orphans to remove them"; exit 1; }
-# dependency order: clusters, pools, API keys, identity providers, service accounts, environments
-for kind in cluster identity-pool api-key identity-provider service-account environment; do
+# dependency order: clusters, pools, API keys, identity providers, certificate authorities, service accounts, environments
+for kind in cluster identity-pool certificate-pool api-key identity-provider certificate-authority service-account environment; do
   awk -F'\t' -v k=$kind '$1==k {print $2}' "$ORPHANS" | while read -r path; do
     log "deleting $kind $path"; api DELETE "$path" >/dev/null || [ $? = 44 ] || log "  failed"
   done
