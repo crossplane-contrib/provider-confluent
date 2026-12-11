@@ -1,0 +1,17 @@
+{
+  "api_version": "iam/v2",
+  "kind": "IdentityPool",
+  "id": "pool-ExAm1",
+  "metadata": {
+    "self": "https://api.confluent.cloud/iam/v2/identity-providers/op-ExAm1/identity-pools/pool-ExAm1",
+    "resource_name": "crn://confluent.cloud/organization=0d9c5d94-e4fe-44ec-9cf1-bd99761fca75/identity-provider=op-ExAm1/identity-pool=pool-ExAm1",
+    "created_at": "2026-01-01T00:00:00.000000Z",
+    "updated_at": "2026-01-01T00:00:00.000000Z"
+  },
+  "display_name": "example",
+  "description": "example",
+  "identity_claim": "claims.sub",
+  "filter": "true",
+  "principal": "pool-ExAm1",
+  "state": "ENABLED"
+}

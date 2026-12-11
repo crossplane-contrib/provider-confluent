@@ -4,6 +4,9 @@
 PROJECT_NAME ?= provider-confluent
 PROJECT_REPO ?= github.com/crossplane-contrib/$(PROJECT_NAME)
 
+# Terraform CLI is only used at build time to fetch the provider schema for code
+# generation. The provider image does not contain it: the Terraform provider runs
+# in-process (no-fork).
 export TERRAFORM_VERSION ?= 1.5.7
 
 # Do not allow a version of terraform greater than 1.5.x, due to versions 1.6+ being
@@ -12,10 +15,7 @@ TERRAFORM_VERSION_VALID := $(shell [ "$(TERRAFORM_VERSION)" = "`printf "$(TERRAF
 
 export TERRAFORM_PROVIDER_SOURCE := confluentinc/confluent
 export TERRAFORM_PROVIDER_REPO := https://github.com/confluentinc/terraform-provider-confluent
-export TERRAFORM_PROVIDER_VERSION := 2.25.0
-export TERRAFORM_PROVIDER_DOWNLOAD_NAME := terraform-provider-confluent
-export TERRAFORM_PROVIDER_DOWNLOAD_URL_PREFIX ?= $(TERRAFORM_PROVIDER_REPO)/releases/download/v$(TERRAFORM_PROVIDER_VERSION)
-export TERRAFORM_NATIVE_PROVIDER_BINARY := terraform-provider-confluent_2.25.0
+export TERRAFORM_PROVIDER_VERSION := 2.95.0
 export TERRAFORM_DOCS_PATH := docs/resources
 
 PLATFORMS ?= linux_amd64 linux_arm64
@@ -43,24 +43,22 @@ NPROCS ?= 1
 # to half the number of CPU cores.
 GO_TEST_PARALLEL := $(shell echo $$(( $(NPROCS) / 2 )))
 
-GO_REQUIRED_VERSION ?= 1.24.2
-GOLANGCILINT_VERSION = 1.64.8
-GO_LINT_ARGS="--timeout=15m"
+GO_REQUIRED_VERSION ?= 1.27
+GOLANGCILINT_VERSION ?= 2.15.0
 GO_STATIC_PACKAGES = $(GO_PROJECT)/cmd/provider $(GO_PROJECT)/cmd/generator
 GO_LDFLAGS += -X $(GO_PROJECT)/internal/version.Version=$(VERSION)
 GO_SUBDIRS += cmd internal apis
-GO111MODULE ?= on
 -include build/makelib/golang.mk
 
 # ====================================================================================
 # Setup Kubernetes tools
 
-KIND_VERSION = v0.27.0
-KUBECTL_VERSION = v1.29.2
-UP_VERSION = v0.38.4
-UP_CHANNEL = stable
-UPTEST_VERSION = v0.13.0
-CROSSPLANE_VERSION = v1.19.1
+KIND_VERSION = v0.33.0
+UPTEST_VERSION = v2.2.0
+CRDDIFF_VERSION = v0.12.1
+CROSSPLANE_CLI_VERSION = v2.5.0
+# for e2e testing
+CROSSPLANE_VERSION = 2.4.3
 -include build/makelib/k8s_tools.mk
 
 # ====================================================================================
@@ -100,7 +98,7 @@ xpkg.build.provider-confluent: do.build.images
 
 # NOTE(hasheddan): we ensure up is installed prior to running platform-specific
 # build steps in parallel to avoid encountering an installation race condition.
-build.init: $(UP) check-terraform-version
+build.init: $(UP) $(CROSSPLANE_CLI) check-terraform-version
 
 # ====================================================================================
 # Setup Terraform for fetching provider schema
@@ -152,6 +150,9 @@ generate.init: $(TERRAFORM_PROVIDER_SCHEMA) pull-docs
 go.cachedir:
 	@go env GOCACHE
 
+go.mod.cachedir:
+	@go env GOMODCACHE
+
 # Generate a coverage report for cobertura applying exclusions on
 # - generated file
 cobertura:
@@ -175,7 +176,7 @@ run: go.build
 # ====================================================================================
 # End to End Testing
 CROSSPLANE_NAMESPACE = crossplane-system
-CROSSPLANE_ARGS = "--enable-usages,--debug,--enable-composition-webhook-schema-validation"
+CROSSPLANE_ARGS = "--enable-usages,--debug"
 -include build/makelib/local.xpkg.mk
 -include build/makelib/controlplane.mk
 
@@ -185,7 +186,7 @@ CROSSPLANE_ARGS = "--enable-usages,--debug,--enable-composition-webhook-schema-v
 #   resources appropriately. You can check the basic implementation here:
 #   https://github.com/upbound/uptest/blob/main/internal/templates/01-delete.yaml.tmpl.
 # - UPTEST_CLOUD_CREDENTIALS, string of JSON object containing Confluent Cloud credentials (see
-#   examples/providerconfigs/secret.yaml.tmpl for format)
+#   examples/cluster/providerconfig/secret.yaml.tmpl for format)
 # - UPTEST_DATASOURCE_PATH, see https://github.com/crossplane/uptest?tab=readme-ov-file#injecting-dynamic-values-and-datasource
 #   The datasource values can be optionally set using their corresponding environment variables. Depending on the
 #   specific example, the following datasource values (or environment variable) may be required:

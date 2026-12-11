@@ -13,7 +13,7 @@ resources:
                       "vpc_endpoint_service_name": "com.amazonaws.vpce.us-west-2.vpce-svc-00000000000000000"
                     }
                   ],
-                  "display_name": "access_point",
+                  "display_name": "access_point_egress",
                   "environment": [
                     {
                       "id": "${confluent_environment.development.id}"
@@ -42,7 +42,7 @@ resources:
                       "private_link_subresource_name": "sqlServer"
                     }
                   ],
-                  "display_name": "access_point",
+                  "display_name": "access_point_egress",
                   "environment": [
                     {
                       "id": "${confluent_environment.development.id}"
@@ -90,30 +90,159 @@ resources:
                     {
                       "display_name": "Development"
                     }
+            - name: pni
+              manifest: |-
+                {
+                  "aws_private_network_interface": [
+                    {
+                      "account": "${var.aws_account_id}",
+                      "network_interfaces": "${aws_network_interface.main[*].id}",
+                      "routes": [
+                        "172.31.0.0/16",
+                        "10.108.16.0/21"
+                      ]
+                    }
+                  ],
+                  "depends_on": [
+                    "${aws_network_interface_permission.main}"
+                  ],
+                  "display_name": "access_point_egress",
+                  "environment": [
+                    {
+                      "id": "${confluent_environment.development.id}"
+                    }
+                  ],
+                  "gateway": [
+                    {
+                      "id": "${confluent_gateway.main.id}"
+                    }
+                  ]
+                }
+              references:
+                aws_private_network_interface.account: var.aws_account_id
+                environment.id: confluent_environment.development.id
+                gateway.id: confluent_gateway.main.id
+              dependencies:
+                confluent_environment.development: |-
+                    {
+                      "display_name": "Development"
+                    }
+            - name: aws_ingress
+              manifest: |-
+                {
+                  "aws_ingress_private_link_endpoint": [
+                    {
+                      "vpc_endpoint_id": "vpce-00000000000000000"
+                    }
+                  ],
+                  "display_name": "access_point_ingress",
+                  "environment": [
+                    {
+                      "id": "${confluent_environment.development.id}"
+                    }
+                  ],
+                  "gateway": [
+                    {
+                      "id": "${confluent_gateway.ingress.id}"
+                    }
+                  ]
+                }
+              references:
+                environment.id: confluent_environment.development.id
+                gateway.id: confluent_gateway.ingress.id
+              dependencies:
+                confluent_environment.development: |-
+                    {
+                      "display_name": "Development"
+                    }
+            - name: azure_ingress
+              manifest: |-
+                {
+                  "azure_ingress_private_link_endpoint": [
+                    {
+                      "private_endpoint_resource_id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/mygroup/providers/Microsoft.Network/privateEndpoints/my-private-endpoint"
+                    }
+                  ],
+                  "display_name": "access_point_ingress",
+                  "environment": [
+                    {
+                      "id": "${confluent_environment.development.id}"
+                    }
+                  ],
+                  "gateway": [
+                    {
+                      "id": "${confluent_gateway.ingress.id}"
+                    }
+                  ]
+                }
+              references:
+                environment.id: confluent_environment.development.id
+                gateway.id: confluent_gateway.ingress.id
+              dependencies:
+                confluent_environment.development: |-
+                    {
+                      "display_name": "Development"
+                    }
+            - name: gcp_ingress
+              manifest: |-
+                {
+                  "display_name": "access_point_ingress",
+                  "environment": [
+                    {
+                      "id": "${confluent_environment.development.id}"
+                    }
+                  ],
+                  "gateway": [
+                    {
+                      "id": "${confluent_gateway.ingress.id}"
+                    }
+                  ],
+                  "gcp_ingress_private_service_connect_endpoint": [
+                    {
+                      "private_service_connect_connection_id": "12345678"
+                    }
+                  ]
+                }
+              references:
+                environment.id: confluent_environment.development.id
+                gateway.id: confluent_gateway.ingress.id
+              dependencies:
+                confluent_environment.development: |-
+                    {
+                      "display_name": "Development"
+                    }
         argumentDocs:
             account: '- (Required String) The AWS account ID associated with the ENIs you are using for the Confluent Private Network Interface, for example: 000000000000.'
             aws_egress_private_link_endpoint: '(Optional Configuration Block) supports the following:'
+            aws_ingress_private_link_endpoint: '(Optional Configuration Block) supports the following:'
             aws_private_network_interface: '(Optional Configuration Block) supports the following:'
             azure_egress_private_link_endpoint: '(Optional Configuration Block) supports the following:'
+            azure_ingress_private_link_endpoint: '(Optional Configuration Block) supports the following:'
             display_name: '- (Optional String) The name of the Access Point.'
+            dns_domain: '- (Required String) DNS domain name used to configure the Private Hosted Zone for the Access Point, for example, ap123abc.us-west-2.aws.accesspoint.confluent.cloud.'
             enable_high_availability: '- (Optional Boolean) Whether a resource should be provisioned with high availability. Endpoints deployed with high availability have network interfaces deployed in multiple AZs. Defaults to false.'
             environment: '(Required Configuration Block) supports the following:'
             gateway: '(Required Configuration Block) supports the following:'
             gcp_egress_private_service_connect_endpoint: '(Optional Configuration Block) supports the following:'
+            gcp_ingress_private_service_connect_endpoint: '(Optional Configuration Block) supports the following:'
             id: '- (Required String) The ID of the Environment that the Access Point belongs to, for example, env-abc123.'
             network_interfaces: '- (Required List of Strings) List of the IDs of the Elastic Network Interfaces, for example: ["eni-00000000000000000", "eni-00000000000000001", "eni-00000000000000002", "eni-00000000000000003", "eni-00000000000000004", "eni-00000000000000005"]'
             private_endpoint_custom_dns_config_domains: '- (Required List of Strings) Domains of the Private Endpoint (if any) based off FQDNs in Azure custom DNS configs, which are required in your private DNS setup, for example: ["dbname.database.windows.net", "dbname-region.database.windows.net"].'
             private_endpoint_domain: '- (Required String) Domain of the Private Endpoint (if any) that is connected to the Private Link service.'
             private_endpoint_ip_address: '- (Required String) IP address of the Private Endpoint (if any) that is connected to the Private Link service.'
-            private_endpoint_resource_id: '- (Required String) Resource ID of the Private Endpoint (if any) that is connected to the Private Link service.'
+            private_endpoint_resource_id: '- (Required String) Resource ID of a Private Endpoint that will be connected to the Private Link service.'
+            private_link_service_alias: '- (Required String) Alias of the Confluent Cloud Private Link Service.'
             private_link_service_resource_id: '- (Required String) Resource ID of the Azure Private Link service.'
             private_link_subresource_name: '- (Optional String) Name of the subresource for the Private Endpoint to connect to.'
+            private_service_connect_connection_id: '- (Required String) The ID of the Private Service Connect connection. Must be quoted in HCL to avoid numeric precision loss, for example, private_service_connect_connection_id = "116002050319319045".'
             private_service_connect_endpoint_connection_id: '- (Required String) Connection ID of the Private Service Connect Endpoint that is connected to the endpoint target.'
             private_service_connect_endpoint_ip_address: '- (Required String) IP address of the Private Service Connect Endpoint that is connected to the endpoint target.'
             private_service_connect_endpoint_name: '- (Required String) Name of the Private Service Connect Endpoint that is connected to the endpoint target.'
             private_service_connect_endpoint_target: '- (Required String) URI of the service attachment for the published service that the Private Service Connect Endpoint connects to, or "all-google-apis" for global Google APIs.'
+            private_service_connect_service_attachment: '- (Required String) URI of the Private Service Connect Service Attachment in Confluent Cloud.'
+            routes: '- (Optional List of Strings) List of egress CIDR routes for the Confluent Private Network Interface, for example: ["172.31.0.0/16", "10.108.16.0/21"].'
             vpc_endpoint_dns_name: '- (Required String) The DNS name of a VPC Endpoint (if any) that is connected to the VPC Endpoint service, for example, *.vpce-00000000000000000-abcd1234.s3.us-west-2.vpce.amazonaws.com.'
-            vpc_endpoint_id: '- (Required String) The ID of a VPC Endpoint (if any) that is connected to the VPC Endpoint service, for example, vpce-00000000000000000.'
+            vpc_endpoint_id: '- (Required String) ID of a VPC Endpoint that will be connected to the VPC Endpoint service, for example, vpce-00000000000000000.'
             vpc_endpoint_service_name: '- (Required String) AWS VPC Endpoint Service that can be used to establish connections for all zones, for example com.amazonaws.vpce.us-west-2.vpce-svc-0d3be37e21708ecd3.'
         importStatements:
             - |-
@@ -306,6 +435,35 @@ resources:
                 owner.api_version: confluent_service_account.env-manager.api_version
                 owner.id: confluent_service_account.env-manager.id
                 owner.kind: confluent_service_account.env-manager.kind
+            - name: env-manager-global-api-key
+              manifest: |-
+                {
+                  "description": "Global API Key that is owned by 'env-manager' service account",
+                  "display_name": "env-manager-global-api-key",
+                  "lifecycle": [
+                    {
+                      "prevent_destroy": true
+                    }
+                  ],
+                  "managed_resource": [
+                    {
+                      "api_version": "global/v1",
+                      "id": "global",
+                      "kind": "Global"
+                    }
+                  ],
+                  "owner": [
+                    {
+                      "api_version": "${confluent_service_account.env-manager.api_version}",
+                      "id": "${confluent_service_account.env-manager.id}",
+                      "kind": "${confluent_service_account.env-manager.kind}"
+                    }
+                  ]
+                }
+              references:
+                owner.api_version: confluent_service_account.env-manager.api_version
+                owner.id: confluent_service_account.env-manager.id
+                owner.kind: confluent_service_account.env-manager.kind
             - name: env-manager-cloud-api-key
               manifest: |-
                 {
@@ -340,13 +498,21 @@ resources:
             owner: '(Required Configuration Block) supports the following:'
             secret: '- (Required String, Sensitive) The secret of the API Key.'
         importStatements:
-            - "$ export CONFLUENT_CLOUD_API_KEY=\"<cloud_api_key>\"\n$ export CONFLUENT_CLOUD_API_SECRET=\"<cloud_api_secret>\"\n$ export API_KEY_SECRET=\"<api_key_secret>\"\n\n# Option #1: Cluster API Key \n$ terraform import confluent_api_key.example_kafka_api_key \"env-abc123/UTT6WDRXX7FHD2GV\""
             - |-
               $ export CONFLUENT_CLOUD_API_KEY="<cloud_api_key>"
               $ export CONFLUENT_CLOUD_API_SECRET="<cloud_api_secret>"
               $ export API_KEY_SECRET="<api_key_secret>"
-
-              # Option #2: Cloud or Tableflow API Key
+              $ terraform import confluent_api_key.example_kafka_api_key "env-abc123/UTT6WDRXX7FHD2GV"
+            - |-
+              $ export API_KEY_SECRET="<api_key_secret>"
+              $ terraform import confluent_api_key.example_kafka_api_key "env-abc123/UTT6WDRXX7FHD2GV"
+            - |-
+              $ export CONFLUENT_CLOUD_API_KEY="<cloud_api_key>"
+              $ export CONFLUENT_CLOUD_API_SECRET="<cloud_api_secret>"
+              $ export API_KEY_SECRET="<api_key_secret>"
+              $ terraform import confluent_api_key.example_cloud_api_key "4UEXOMMWIBE5KZQG"
+            - |-
+              $ export API_KEY_SECRET="<api_key_secret>"
               $ terraform import confluent_api_key.example_cloud_api_key "4UEXOMMWIBE5KZQG"
     confluent_business_metadata:
         subCategory: ""
@@ -750,7 +916,16 @@ resources:
             rest_endpoint: '- (Optional String) The REST endpoint of the Schema Registry cluster, for example, https://psrc-00000.us-central1.gcp.confluent.cloud:443).'
             schema_registry_cluster: '- (Optional Configuration Block) supports the following:'
             secret: '- (Required String, Sensitive) The Schema Registry API Secret.'
-        importStatements: []
+        importStatements:
+            - |-
+              # Option #1: Manage multiple Catalog Entity Attributes in the same Terraform workspace
+              $ export IMPORT_SCHEMA_REGISTRY_API_KEY="<schema_registry_api_key>"
+              $ export IMPORT_SCHEMA_REGISTRY_API_SECRET="<schema_registry_api_secret>"
+              $ export IMPORT_SCHEMA_REGISTRY_REST_ENDPOINT="<schema_registry_rest_endpoint>"
+              $ terraform import confluent_catalog_entity_attributes.environment lsrc-abc123/cf_environment/env-abc123/owner,description,ownerEmail
+
+              # Option #2: Manage a single Catalog Entity Attributes in the same Terraform workspace
+              $ terraform import confluent_catalog_entity_attributes.environment lsrc-abc123/cf_environment/env-abc123/owner,description,ownerEmail
     confluent_catalog_integration:
         subCategory: ""
         name: confluent_catalog_integration
@@ -828,12 +1003,18 @@ resources:
         argumentDocs:
             allowed_scope: '- (Required String) Allowed scope of the Snowflake Open Catalog.'
             aws_glue: '(Optional Configuration Block) supports the following (see Integrate Tableflow with the AWS Glue Catalog in Confluent Cloud for more details):'
+            biglake_metastore: '(Optional Configuration Block) supports the following:'
+            catalog_name: '- (Required String) The name of the catalog within Unity Catalog.'
             client_id: '- (Required String, Sensitive) The client ID of the catalog integration.'
             client_secret: '- (Required String, Sensitive) The client secret of the catalog integration.'
-            credentials: '(Optional Configuration Block) supports the following:'
+            credentials: '(Optional Configuration Block, ignored when provider-level Tableflow API key is set. See note below) supports the following:'
+            custom_database: '- (Optional String) The custom database name to use in AWS Glue.'
+            custom_namespace: '- (Optional String) The custom namespace to use in Snowflake Open Catalog.'
+            custom_schema: '- (Optional String) The custom schema name to use in Unity Catalog.'
             display_name: '- (Required String) The name of the catalog integration.'
             endpoint: '- (Required String) The catalog integration connection endpoint for Snowflake Open Catalog.'
             environment: '(Required Configuration Block) supports the following:'
+            gcp_project_id: '- (Required String) The GCP project id that hosts the BigLake Metastore catalog.'
             id: '- (Required String) The ID of the Environment, for example, env-abc123.'
             kafka_cluster: '(Required Configuration Block) supports the following:'
             key: '- (Required String) The Tableflow API Key.'
@@ -841,7 +1022,9 @@ resources:
             secret: '- (Required String, Sensitive) The Tableflow API Secret.'
             snowflake: '(Optional Configuration Block) supports the following (see Integrate Tableflow with Snowflake Open Catalog or Apache Polaris in Confluent Cloud for more details):'
             suspended: '- (Optional Boolean) Indicates whether the Catalog Integration should be suspended.'
+            unity: '(Optional Configuration Block) supports the following (see Integrate Tableflow with Unity Catalog in Confluent Cloud for more details):'
             warehouse: '- (Required String) Warehouse name of the Snowflake Open Catalog, for example, catalog-name.'
+            workspace_endpoint: '- (Required String) The Databricks workspace URL associated with the Unity Catalog, for example, https://user1.cloud.databricks.com.'
         importStatements:
             - |-
               # Option #1: Manage multiple Catalog Integrations in the same Terraform workspace
@@ -867,14 +1050,15 @@ resources:
         argumentDocs:
             certificate_chain: '- (Required String, Sensitive) A PEM encoded string containing the signing certificate chain.'
             certificate_chain_filename: '- (Required String) The name of the certificate file.'
-            crl_chain: '- (Optional String, Sensitive) A PEM encoded string containing the CRL for this certificate authority.'
+            crl_chain: '- (Optional String, Sensitive) A PEM encoded string containing the CRL for this Certificate Authority. Only one of crl_url or crl_chain should be set.'
             crl_source: '- (Optional String) The source specifies whether the Certificate Revocation List (CRL) is updated from either local file uploaded (LOCAL) or from url of CRL (URL).'
             crl_updated_at: '- (Optional String) The timestamp for when CRL was last updated.'
-            crl_url: '- (Optional String) The url from which to fetch the CRL for the certificate authority.'
+            crl_url: '- (Optional String) The URL from which Confluent Cloud will fetch the CRL for this Certificate Authority. Only one of crl_url or crl_chain should be set. When crl_chain is uploaded, the backend reports this attribute as Local file uploaded.'
             description: '- (Required String) A description of the Certificate Authority.'
             display_name: '- (Required String) The name of the Certificate Authority.'
             expiration_dates: (Required List of Strings) The expiration dates of certificates in the chain.
             fingerprints: (Required List of Strings) The fingerprints for each certificate in the certificate chain.
+            require_crl_on_client_certificate: '- (Optional Boolean) Whether to enforce Certificate Revocation List (CRL) validation on client certificates during mTLS authentication. Defaults to false.'
             serial_numbers: (Required List of Strings) The serial numbers for each certificate in the certificate chain.
         importStatements:
             - |-
@@ -902,6 +1086,7 @@ resources:
               references:
                 certificate_authority.id: confluent_certificate_authority.main.id
         argumentDocs:
+            assigned_resource_owner: '- (Optional String) The resource_id of the principal who will be assigned resource owner on the created certificate identity pool. Principal can be group-mapping (group-xxx), user (u-xxx), service-account (sa-xxx) or identity-pool (pool-xxx).'
             certificate_authority: '(Required Configuration Block) supports the following:'
             description: '- (Required String) A description of the Certificate Pool.'
             display_name: '- (Required String) The name of the Certificate Pool.'
@@ -912,7 +1097,18 @@ resources:
             - |-
               $ export CONFLUENT_CLOUD_API_KEY="<cloud_api_key>"
               $ export CONFLUENT_CLOUD_API_SECRET="<cloud_api_secret>"
+              # Only if your configuration sets assigned_resource_owner:
+              $ export IMPORT_CERTIFICATE_POOL_ASSIGNED_RESOURCE_OWNER="<assigned_resource_owner>"
               $ terraform import confluent_certificate_pool.main op-abc123/pool-abc123
+            - |-
+              # 1. Add assigned_resource_owner to the Certificate Pool's configuration.
+              # 2. Remove the Certificate Pool from Terraform state. This does not delete it.
+              $ terraform state rm confluent_certificate_pool.main
+              # 3. With the credentials above still exported, import it again with the variable set to the configured value.
+              $ export IMPORT_CERTIFICATE_POOL_ASSIGNED_RESOURCE_OWNER="<assigned_resource_owner>"
+              $ terraform import confluent_certificate_pool.main op-abc123/pool-abc123
+              # 4. Confirm that the plan shows no changes.
+              $ terraform plan
     confluent_cluster_link:
         subCategory: ""
         name: confluent_cluster_link
@@ -1043,6 +1239,48 @@ resources:
               $ export IMPORT_REMOTE_KAFKA_API_KEY="<remote_kafka_api_key>"
               $ export IMPORT_REMOTE_KAFKA_API_SECRET="<remote_kafka_api_secret>"
               $ terraform import confluent_cluster_link.my_cluster_link my-cluster-link/BIDIRECTIONAL/OUTBOUND/lkc-abc123/lkc-xyz456
+            - |-
+              # Option #3 when using OAuth to authenticate the source-initiated or destination-initiated cluster links
+              $ export IMPORT_SOURCE_KAFKA_BOOTSTRAP_ENDPOINT="<source_kafka_bootstrap_endpoint>"
+              $ export IMPORT_DESTINATION_KAFKA_REST_ENDPOINT="<destination_kafka_rest_endpoint>"
+              $ terraform import confluent_cluster_link.my_cluster_link my-cluster-link/DESTINATION/OUTBOUND/lkc-abc123/lkc-xyz456
+            - |-
+              # Option #4 when using OAuth to authenticate the bidirectional cluster links
+              $ export IMPORT_LOCAL_KAFKA_REST_ENDPOINT="<local_kafka_rest_endpoint>"
+              $ export IMPORT_REMOTE_KAFKA_BOOTSTRAP_ENDPOINT="<remote_kafka_bootstrap_endpoint>"
+              $ terraform import confluent_cluster_link.my_cluster_link my-cluster-link/BIDIRECTIONAL/OUTBOUND/lkc-abc123/lkc-xyz456
+    confluent_connect_artifact:
+        subCategory: ""
+        name: confluent_connect_artifact
+        title: confluent_connect_artifact Resource - terraform-provider-confluent
+        examples:
+            - name: example
+              manifest: |-
+                {
+                  "artifact_file": "path/to/your/artifact.jar",
+                  "cloud": "AWS",
+                  "content_format": "JAR",
+                  "description": "Example Connect Artifact",
+                  "display_name": "example-connect-artifact",
+                  "environment": [
+                    {
+                      "id": "env-123456"
+                    }
+                  ]
+                }
+        argumentDocs:
+            artifact_file: '- (Optional String) The artifact file for Connect Artifact in JAR or ZIP format. This can be relative or absolute path'
+            cloud: '- (Required String) Cloud provider where the Connect Artifact archive is uploaded. Accepted values are: AWS, AZURE, GCP.'
+            content_format: '- (Required String) Archive format of the Connect Artifact. Supported formats are JAR and ZIP.'
+            description: '- (Optional String) Description of the Connect Artifact.'
+            display_name: '- (Required String) The unique name of the Connect Artifact per cloud, environment scope.'
+            environment: '- (Required Block) The Environment that the Connect Artifact belongs to, for example, env-abc123. It supports the following:'
+            id: '- (Required String) The ID of the Environment that the Connect Artifact belongs to.'
+        importStatements:
+            - |-
+              $ export CONFLUENT_CLOUD_API_KEY="<cloud_api_key>"
+              $ export CONFLUENT_CLOUD_API_SECRET="<cloud_api_secret>"
+              $ terraform import confluent_connect_artifact.example env-123456/AWS/ca-123456
     confluent_connector:
         subCategory: ""
         name: confluent_connector
@@ -1382,7 +1620,7 @@ resources:
                   "sensitive_config_properties": []
                 }
         argumentDocs:
-            cloud: '- (Optional String) Cloud provider where the Custom Connector Plugin archive is uploaded. Defaults to AWS. Accepted values are: AWS, AZURE.'
+            cloud: '- (Optional String) Cloud provider where the Custom Connector Plugin archive is uploaded. Defaults to AWS. Accepted values are: AWS, AZURE, GCP.'
             connector_class: '- (Required String) The Java class or alias for the connector. You can get the connector class from the connector documentation provided by the developer.'
             connector_type: '- (Required String) The type of the Custom Connector Plugin. Accepted values are: SOURCE, SINK.'
             description: '- (Optional String) The description of the Custom Connector Plugin.'
@@ -1396,6 +1634,54 @@ resources:
               $ export CONFLUENT_CLOUD_API_KEY="<cloud_api_key>"
               $ export CONFLUENT_CLOUD_API_SECRET="<cloud_api_secret>"
               $ terraform import confluent_custom_connector_plugin.main ccp-abc123xyz
+    confluent_custom_connector_plugin_version:
+        subCategory: ""
+        name: confluent_custom_connector_plugin_version
+        title: confluent_custom_connector_plugin_version Resource - terraform-provider-confluent
+        examples:
+            - name: source
+              manifest: |-
+                {
+                  "cloud": "AWS",
+                  "connector_class": [
+                    {
+                      "connector_class_name": "io.confluent.kafka.connect.datagen.DatagenConnector",
+                      "connector_type": "SOURCE"
+                    }
+                  ],
+                  "depends_on": [
+                    "${confluent_plugin.plugin}"
+                  ],
+                  "documentation_link": "https://www.confluent.io/hub/confluentinc/kafka-connect-datagen",
+                  "environment": [
+                    {
+                      "id": "env-devc0k7oxp"
+                    }
+                  ],
+                  "filename": "confluentinc-kafka-connect-datagen-0.6.2.zip",
+                  "plugin_id": "ccp-dev-123",
+                  "sensitive_config_properties": [],
+                  "version": "v1.2.4"
+                }
+        argumentDocs:
+            api_version: '- (Required String) The API Version of the schema version of the plugin version, for example, ccpm/v1.'
+            cloud: '- (Required String) Cloud provider where the Custom Connector Plugin Version archive is uploaded. Accepted values are: AWS, AZURE, GCP.'
+            connector_class: '- (Optional List) The Java class name or alias for the connector. You can get the connector class from the connector documentation provided by the developer.'
+            connector_class_name: '- (Required String) The name of the connector class.'
+            connector_type: '- (Required String) The type of the Custom Connector Plugin. Accepted values are: SOURCE, SINK.'
+            documentation_link: '- (Optional String) The documentation link of the Custom Connector Plugin Version.'
+            environment: '(Required Configuration Block) supports the following:'
+            filename: '- (Required String) The path to the Custom Connector Plugin Version archive to be uploaded. Accepted archive formats are: .jar, .zip.'
+            id: '- (Required String) The ID of the Environment, for example, env-abc123.'
+            kind: '- (Required String) The kind of the Plugin Version, for example, CustomConnectPluginVersion.'
+            plugin_id: '- (Required String) The ID of the plugin created using confluent_plugin resource, or through other ways.'
+            sensitive_config_properties: '- (Optional List of Strings) The list of sensitive properties. A sensitive property is a connector configuration property that must be hidden after a user enters the property value when setting up the connector, for example, passwords, keys, and tokens. Refer to the developer documentation and add all required and optional sensitive properties that a user could potentially configure for the connector. Marking a property as sensitive ensures that these fields are handled appropriately within the Confluent infrastructure. This includes masking fields, for example in exception logging, and encrypting field values in the underlying data store. You must identify all sensitive properties. Failure to identify sensitive properties can result in the sensitive property value being stored in plain text rather than in encrypted format. Only add connector-specific sensitive properties. Kafka keys, passwords, and service account information should not be entered here.'
+            version: '- (Required String) The version number of the plugin version we want to create. This must start with the character v and follow semantic versioning.'
+        importStatements:
+            - |-
+              $ export CONFLUENT_CLOUD_API_KEY="<cloud_api_key>"
+              $ export CONFLUENT_CLOUD_API_SECRET="<cloud_api_secret>"
+              $ terraform import confluent_custom_connector_plugin_version.main env-123/plug-123/ccp-ver123xyz
     confluent_dns_forwarder:
         subCategory: ""
         name: confluent_dns_forwarder
@@ -1449,7 +1735,7 @@ resources:
                       "id": "${confluent_environment.development.id}"
                     }
                   ],
-                  "forward_via_gcp_zones": [
+                  "forward_via_gcp_dns_zones": [
                     {
                       "domain_mappings": {
                         "example.com": "zone-1,project-1"
@@ -1476,7 +1762,7 @@ resources:
             domain_mappings: (Required Map List) List of Maps which contains the domain to zone and project mapping.
             domains: (Required String List) List of domains for the DNS forwarder to use.
             environment: '(Required Configuration Block) supports the following:'
-            forward_via_gcp_zones: '(Optional Configuration Block) supports the following:'
+            forward_via_gcp_dns_zones: '(Optional Configuration Block) supports the following:'
             forward_via_ip: '(Optional Configuration Block) supports the following:'
             gateway: '(Required Configuration Block) supports the following:'
             id: '- (Required String) The ID of the Environment that the DNS Forwarder belongs to, for example, env-abc123.'
@@ -1571,6 +1857,7 @@ resources:
             - name: main
               manifest: |-
                 {
+                  "artifact_file": "path/to/your/artifact.jar",
                   "cloud": "AWS",
                   "content_format": "JAR",
                   "display_name": "my_flink_sumscalar_artifact",
@@ -1590,10 +1877,10 @@ resources:
                     }
         argumentDocs:
             api_version: '- (Required String) The API Version of the schema version of the Flink Artifact Pool, for example, fa/v2.'
-            artifact_file: '- (Required String) The artifact file for Flink Artifact.'
+            artifact_file: '- (Required String) The artifact file for Flink Artifact. Can be a relative or absolute path. Must have a .jar or .zip extension. This can be relative or absolute path'
             class: '- (Optional String, Deprecated) Java class or alias for the Flink Artifact as provided by developer.'
-            cloud: '- (Required String) The cloud service provider that runs the Flink Artifact.'
-            content_format: '- (Optional String) Archive format of the Flink Artifact. Accepted values are: JAR, ZIP.'
+            cloud: '- (Required String) The cloud service provider that runs the Flink Artifact. Accepted values are: AWS, AZURE.'
+            content_format: '- (Optional String) Archive format of the Flink Artifact. Accepted values are: JAR, ZIP. Should match the file extension of your artifact file.'
             description: '- (Optional String) Description of the Flink Artifact.'
             display_name: '- (Required String) The unique name of the Flink Artifact per cloud, region, environment scope.'
             documentation_link: '- (Optional String) Documentation link of the Flink Artifact.'
@@ -1616,6 +1903,7 @@ resources:
               manifest: |-
                 {
                   "cloud": "AWS",
+                  "default_pool": true,
                   "display_name": "standard_compute_pool",
                   "environment": [
                     {
@@ -1635,6 +1923,7 @@ resources:
         argumentDocs:
             api_version: '- (Required String) The API Version of the schema version of the Flink Compute Pool, for example, fcpm/v2.'
             cloud: '- (Required String) The cloud service provider that runs the Flink Compute Pool.'
+            default_pool: '- (Optional Boolean) Indicate whether the Flink compute pool is a default compute pool or not. Default value is false.'
             display_name: '- (Required String) The name of the Flink Compute Pool.'
             environment: '(Required Configuration Block) supports the following:'
             id: '- (Required String) The ID of the Environment that the Flink Compute Pool belongs to, for example, env-abc123.'
@@ -1647,6 +1936,363 @@ resources:
               $ export CONFLUENT_CLOUD_API_KEY="<cloud_api_key>"
               $ export CONFLUENT_CLOUD_API_SECRET="<cloud_api_secret>"
               $ terraform import confluent_flink_compute_pool.main env-abc123/lfcp-abc123
+    confluent_flink_compute_pool_config:
+        subCategory: ""
+        name: confluent_flink_compute_pool_config
+        title: confluent_flink_compute_pool_config Resource - terraform-provider-confluent
+        examples:
+            - name: main
+              manifest: |-
+                {
+                  "default_compute_pool_enabled": true,
+                  "default_max_cfu": 10
+                }
+        argumentDocs:
+            api_version: '- (Required String) The API Version of the schema version of the Flink Compute Pool Config, for example, fcpm/v2.'
+            default_compute_pool_enabled: '- (Optional Boolean) Whether default compute pools are enabled for the organization.'
+            default_max_cfu: '- (Optional Integer) Maximum number of Confluent Flink Units (CFU).'
+            kind: '- (Required String) The kind of the Flink Compute Pool Config, for example, OrgComputePoolConfig.'
+        importStatements:
+            - |-
+              $ export CONFLUENT_CLOUD_API_KEY="<cloud_api_key>"
+              $ export CONFLUENT_CLOUD_API_SECRET="<cloud_api_secret>"
+              $ terraform import confluent_flink_compute_pool_config.main org-123
+    confluent_flink_connection:
+        subCategory: ""
+        name: confluent_flink_connection
+        title: confluent_flink_connection Resource - terraform-provider-confluent
+        examples:
+            - name: connection1
+              manifest: |-
+                {
+                  "api_key": "API_Key_value",
+                  "compute_pool": [
+                    {
+                      "id": "${confluent_flink_compute_pool.example.id}"
+                    }
+                  ],
+                  "credentials": [
+                    {
+                      "key": "${confluent_api_key.env-admin-flink-api-key.id}",
+                      "secret": "${confluent_api_key.env-admin-flink-api-key.secret}"
+                    }
+                  ],
+                  "display_name": "connection1",
+                  "endpoint": "https://api.openai.com/v1/chat/completions",
+                  "environment": [
+                    {
+                      "id": "${data.confluent_environment.staging.id}"
+                    }
+                  ],
+                  "lifecycle": [
+                    {
+                      "prevent_destroy": true
+                    }
+                  ],
+                  "organization": [
+                    {
+                      "id": "${data.confluent_organization.main.id}"
+                    }
+                  ],
+                  "principal": [
+                    {
+                      "id": "${confluent_service_account.app-manager-flink.id}"
+                    }
+                  ],
+                  "rest_endpoint": "${data.confluent_flink_region.main.rest_endpoint}",
+                  "type": "OPENAI"
+                }
+              references:
+                compute_pool.id: confluent_flink_compute_pool.example.id
+                credentials.key: confluent_api_key.env-admin-flink-api-key.id
+                credentials.secret: confluent_api_key.env-admin-flink-api-key.secret
+                environment.id: data.confluent_environment.staging.id
+                organization.id: data.confluent_organization.main.id
+                principal.id: confluent_service_account.app-manager-flink.id
+                rest_endpoint: data.confluent_flink_region.main.rest_endpoint
+            - name: example
+              manifest: |-
+                {
+                  "api_key": "API_Key_value",
+                  "display_name": "connection1",
+                  "endpoint": "https://api.openai.com/v1/chat/completions",
+                  "lifecycle": [
+                    {
+                      "prevent_destroy": true
+                    }
+                  ],
+                  "type": "OPENAI"
+                }
+        argumentDocs:
+            api_version: '- (Required String) The API Version of the schema version of the Flink Connection, for example, sql/v1.'
+            flink_principal_id.compute_pool: '- (Optional Configuration Block) supports the following:'
+            flink_principal_id.credentials: '(Optional Configuration Block) supports the following:'
+            flink_principal_id.credentials.api_key: '- (Optional String) The api key for the connection type. This is valid and required for types OPENAI, AZUREML, AZUREOPENAI, GOOGLEAI, ELASTIC and PINECONE.'
+            flink_principal_id.credentials.aws_access_key: '- (Optional String) The AWS access key for the connection type. This is valid and required for types BEDROCK and SAGEMAKER.'
+            flink_principal_id.credentials.aws_secret_key: '- (Optional String) The AWS secret key for the connection type. This is valid and required for types BEDROCK and SAGEMAKER.'
+            flink_principal_id.credentials.aws_session_token: '- (Optional String) The AWS session key for the connection type. This is valid and required for types BEDROCK and SAGEMAKER.'
+            flink_principal_id.credentials.display_name: '- (Required String) The name of the Flink Connection.'
+            flink_principal_id.credentials.endpoint: '- (Required String) The endpoint of the Flink Connection, for example, https://api.openai.com/v1/chat/completions'
+            flink_principal_id.credentials.password: '- (Optional String) The password  for the connection type. This is valid and required for types MONGODB and COUCHBASE.'
+            flink_principal_id.credentials.service_key: '- (Optional String) The service key for the connection type. This is valid and required for type VERTEXAI.'
+            flink_principal_id.credentials.type: '- (Required String) The type of the Flink Connection. The accepted values are: OPENAI, AZUREML, AZUREOPENAI, BEDROCK, SAGEMAKER, GOOGLEAI, VERTEXAI, MONGODB, PINECONE, ELASTIC and COUCHBASE.'
+            flink_principal_id.credentials.username: '- (Optional String) The username for the connection type. This is valid and required for types MONGODB and COUCHBASE.'
+            flink_principal_id.environment: '(Optional Configuration Block) supports the following:'
+            flink_principal_id.organization: '(Optional Configuration Block) supports the following:'
+            flink_principal_id.principal: '- (Optional Configuration Block) supports the following:'
+            flink_principal_id.rest_endpoint: '- (Optional String) The REST endpoint of the Flink region, for example, https://flink.us-east-1.aws.confluent.cloud.'
+            id: '- (Required String) The ID of the Organization, for example, 1111aaaa-11aa-11aa-11aa-111111aaaaaa.'
+            key: '- (Required String) The Flink API Key.'
+            kind: '- (Required String) The kind of the Flink Connection, for example, Connection.'
+            secret: '- (Required String, Sensitive) The Flink API Secret.'
+        importStatements:
+            - |-
+              # Option #1: Manage multiple Flink Compute Pools in the same Terraform workspace
+              $ export IMPORT_CONFLUENT_ORGANIZATION_ID="<organization_id>"
+              $ export IMPORT_CONFLUENT_ENVIRONMENT_ID="<environment_id>"
+              $ export IMPORT_FLINK_COMPUTE_POOL_ID="<flink_compute_pool_id>"
+              $ export IMPORT_FLINK_API_KEY="<flink_api_key>"
+              $ export IMPORT_FLINK_API_SECRET="<flink_api_secret>"
+              $ export IMPORT_FLINK_REST_ENDPOINT="<flink_rest_endpoint>"
+              $ export IMPORT_FLINK_PRINCIPAL_ID="<flink_principal>"
+              $ export API_KEY="<API_KEY>"
+              $ terraform import confluent_flink_connection.example org-xyz123/env-abc123/connection1
+
+              # Option #2: Manage a single Flink Compute Pool in the same Terraform workspace
+              $ export API_KEY="<API_KEY>"
+              $ terraform import confluent_flink_connection.example org-xyz123/env-abc123/connection1
+    confluent_flink_materialized_table:
+        subCategory: ""
+        name: confluent_flink_materialized_table
+        title: confluent_flink_materialized_table Resource - terraform-provider-confluent
+        examples:
+            - name: example
+              manifest: |-
+                {
+                  "compute_pool": [
+                    {
+                      "id": "${confluent_flink_compute_pool.example.id}"
+                    }
+                  ],
+                  "credentials": [
+                    {
+                      "key": "${confluent_api_key.flink.id}",
+                      "secret": "${confluent_api_key.flink.secret}"
+                    }
+                  ],
+                  "display_name": "my_materialized_table",
+                  "environment": [
+                    {
+                      "id": "${data.confluent_environment.staging.id}"
+                    }
+                  ],
+                  "kafka_cluster": [
+                    {
+                      "id": "${confluent_kafka_cluster.basic-cluster.id}"
+                    }
+                  ],
+                  "lifecycle": [
+                    {
+                      "prevent_destroy": true
+                    }
+                  ],
+                  "organization": [
+                    {
+                      "id": "${data.confluent_organization.main.id}"
+                    }
+                  ],
+                  "principal": [
+                    {
+                      "id": "${confluent_service_account.app-manager-flink.id}"
+                    }
+                  ],
+                  "query": "SELECT user_id, product_id, price, quantity FROM orders WHERE price \u003e 1000;",
+                  "rest_endpoint": "${data.confluent_flink_region.main.rest_endpoint}"
+                }
+              references:
+                compute_pool.id: confluent_flink_compute_pool.example.id
+                credentials.key: confluent_api_key.flink.id
+                credentials.secret: confluent_api_key.flink.secret
+                environment.id: data.confluent_environment.staging.id
+                kafka_cluster.id: confluent_kafka_cluster.basic-cluster.id
+                organization.id: data.confluent_organization.main.id
+                principal.id: confluent_service_account.app-manager-flink.id
+                rest_endpoint: data.confluent_flink_region.main.rest_endpoint
+            - name: example
+              manifest: |-
+                {
+                  "display_name": "my_materialized_table",
+                  "kafka_cluster": [
+                    {
+                      "id": "${confluent_kafka_cluster.basic-cluster.id}"
+                    }
+                  ],
+                  "lifecycle": [
+                    {
+                      "prevent_destroy": true
+                    }
+                  ],
+                  "query": "SELECT user_id, product_id, price, quantity FROM orders WHERE price \u003e 1000;"
+                }
+              references:
+                kafka_cluster.id: confluent_kafka_cluster.basic-cluster.id
+            - name: example
+              manifest: |-
+                {
+                  "compute_pool": [
+                    {
+                      "id": "${confluent_flink_compute_pool.example.id}"
+                    }
+                  ],
+                  "credentials": [
+                    {
+                      "key": "${confluent_api_key.flink.id}",
+                      "secret": "${confluent_api_key.flink.secret}"
+                    }
+                  ],
+                  "display_name": "my_materialized_table",
+                  "environment": [
+                    {
+                      "id": "${data.confluent_environment.staging.id}"
+                    }
+                  ],
+                  "kafka_cluster": [
+                    {
+                      "id": "${confluent_kafka_cluster.basic-cluster.id}"
+                    }
+                  ],
+                  "organization": [
+                    {
+                      "id": "${data.confluent_organization.main.id}"
+                    }
+                  ],
+                  "principal": [
+                    {
+                      "id": "${confluent_service_account.app-manager-flink.id}"
+                    }
+                  ],
+                  "query": "SELECT user_id, product_id, price, quantity FROM orders WHERE price \u003e 1000;",
+                  "rest_endpoint": "${data.confluent_flink_region.main.rest_endpoint}",
+                  "stopped": false
+                }
+              references:
+                compute_pool.id: confluent_flink_compute_pool.example.id
+                credentials.key: confluent_api_key.flink.id
+                credentials.secret: confluent_api_key.flink.secret
+                environment.id: data.confluent_environment.staging.id
+                kafka_cluster.id: confluent_kafka_cluster.basic-cluster.id
+                organization.id: data.confluent_organization.main.id
+                principal.id: confluent_service_account.app-manager-flink.id
+                rest_endpoint: data.confluent_flink_region.main.rest_endpoint
+            - name: example
+              manifest: |-
+                {
+                  "display_name": "my_materialized_table",
+                  "kafka_cluster": [
+                    {
+                      "id": "${confluent_kafka_cluster.basic-cluster.id}"
+                    }
+                  ],
+                  "query": "SELECT user_id, product_id, price, quantity FROM orders WHERE price \u003e 1000;",
+                  "start_mode": [
+                    {
+                      "kind": "FROM_NOW",
+                      "time_interval": [
+                        {
+                          "interval": 1,
+                          "time_unit": "HOURS"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              references:
+                kafka_cluster.id: confluent_kafka_cluster.basic-cluster.id
+            - name: example
+              manifest: |-
+                {
+                  "display_name": "my_materialized_table",
+                  "kafka_cluster": [
+                    {
+                      "id": "${confluent_kafka_cluster.basic-cluster.id}"
+                    }
+                  ],
+                  "query": "SELECT user_id, product_id, price, quantity FROM orders WHERE price \u003e 1000;",
+                  "start_mode": [
+                    {
+                      "kind": "FROM_TIMESTAMP",
+                      "timestamp": "2026-04-01T00:00:00Z"
+                    }
+                  ]
+                }
+              references:
+                kafka_cluster.id: confluent_kafka_cluster.basic-cluster.id
+        argumentDocs:
+            bucket_count: '- (Optional Integer) The number of buckets the table is distributed by.'
+            column: '- (Optional String) The name of the watermark column.'
+            column_computed_comment: '- (Optional String) Comment for the computed column.'
+            column_computed_expression: '- (Optional String) Expression of the computed column.'
+            column_computed_kind: '- (Optional String) Kind of the computed column.'
+            column_computed_name: '- (Optional String) Name of the computed column.'
+            column_computed_type: '- (Optional String) Type of the computed column.'
+            column_computed_virtual: '- (Optional Boolean) Whether the computed column is virtual. Defaults to false.'
+            column_metadata_comment: '- (Optional String) Comment for the metadata column.'
+            column_metadata_key: '- (Optional String) Metadata key of the metadata column.'
+            column_metadata_kind: '- (Optional String) Kind of the metadata column.'
+            column_metadata_name: '- (Optional String) Name of the metadata column.'
+            column_metadata_type: '- (Optional String) Type of the metadata column.'
+            column_metadata_virtual: '- (Optional Boolean) Whether the metadata column is virtual. Defaults to false.'
+            column_physical_comment: '- (Optional String) Comment for the physical column.'
+            column_physical_kind: '- (Optional String) Kind of the physical column.'
+            column_physical_name: '- (Optional String) Name of the physical column.'
+            column_physical_type: '- (Optional String) Type of the physical column.'
+            columns: '- (Optional Set of Strings) The column names of the constraint.'
+            columns_computed: '- (Optional List of Blocks) Computed column definitions. Each block supports:'
+            columns_metadata: '- (Optional List of Blocks) Metadata column definitions. Each block supports:'
+            columns_physical: '- (Optional List of Blocks) Physical column definitions. Each block supports:'
+            compute_pool: '- (Optional Configuration Block) supports the following:'
+            constraints: '- (Optional List of Blocks) A list of table constraints. Each constraints block supports the following:'
+            credentials: '(Optional Configuration Block) supports the following:'
+            display_name: '- (Required String) The unique name of the Materialized Table.'
+            distribution: '- (Optional Configuration Block, max 1 item) The distribution definition for the Materialized Table. If omitted, Confluent Cloud could derive it automatically (for example, from the query''s primary key when a GROUP BY is present) and populate it in state. Supports the following:'
+            enforced: '- (Optional Boolean) Whether the constraint is enforced. Defaults to false.'
+            environment: '(Optional Configuration Block) supports the following:'
+            expression: '- (Optional String) The watermark expression, for example, event_time - INTERVAL ''5'' SECOND.'
+            id: '- (Required String) The ID of the Organization, for example, 1111aaaa-11aa-11aa-11aa-111111aaaaaa.'
+            interval: '- (Required Integer) Numeric value of the time interval. Must be at least 1.'
+            kafka_cluster: '- (Required Configuration Block) supports the following:'
+            key: '- (Required String) The Flink API Key.'
+            keys: '- (Optional Set of Strings) The names of the columns the table is distributed by.'
+            kind: '- (Required String) The kind of distribution. Required when the distribution block is specified. The only currently supported value is HASH.'
+            name: '- (Optional String) The name of the constraint, for example, pk_orders.'
+            organization: '(Optional Configuration Block) supports the following:'
+            principal: '- (Optional Configuration Block) supports the following:'
+            query: '- (Optional String) The SQL query that defines the Materialized Table, for example, SELECT user_id, product_id, price, quantity FROM orders WHERE price > 1000;.'
+            rest_endpoint: '- (Optional String) The REST endpoint of the Flink region, for example, https://flink.us-east-1.aws.confluent.cloud.'
+            secret: '- (Required String, Sensitive) The Flink API Secret.'
+            session_options: '- (Optional Map) Session configurations equivalent to the SQL SET statement. Only applicable on creation; ignored on update.'
+            start_mode: '- (Optional Configuration Block, max 1 item) Controls where the Materialized Table begins reading source data on creation and on each evolution. When omitted, Confluent Cloud uses its default (RESUME_OR_FROM_BEGINNING) and may populate the effective value in state. Because the effective value is retained in state, removing the block after it has been set is not detected as a change; to return to the default, set kind explicitly to RESUME_OR_FROM_BEGINNING. Supports the following:'
+            stopped: '- (Optional Boolean) Indicates whether the Materialized Table is stopped. Defaults to false. Update it to true to stop the Materialized Table; subsequently update it to false to resume it.'
+            table_options: '- (Optional Map) Defines configuration properties for the Materialized Table, equivalent to the SQL WITH clause.'
+            time_interval: '- (Optional Configuration Block, max 1 item) Lookback interval applied to the FROM_NOW semantics. Valid only when kind is FROM_NOW or RESUME_OR_FROM_NOW — setting it for any other kind is rejected at plan time. Supports the following:'
+            time_unit: '- (Required String) Unit of time for the interval. One of SECONDS, MINUTES, HOURS, DAYS, WEEKS, MONTHS, QUARTERS, or YEARS.'
+            timestamp: '- (Optional String) Absolute point in time to start processing from, as an RFC 3339 timestamp that includes a time offset (for example, 2026-04-01T00:00:00Z). Required when kind is FROM_TIMESTAMP or RESUME_OR_FROM_TIMESTAMP, and valid only for those kinds — setting it for any other kind is rejected at plan time.'
+            type: '- (Optional String) The type of the constraint, for example, PRIMARY_KEY.'
+            watermark: '- (Optional Configuration Block, max 1 item) The watermark definition for the Materialized Table. Supports the following:'
+        importStatements:
+            - |-
+              # Option #1: Manage multiple Flink Materialized Tables in the same Terraform workspace
+              $ export IMPORT_CONFLUENT_ORGANIZATION_ID="<organization_id>"
+              $ export IMPORT_CONFLUENT_ENVIRONMENT_ID="<environment_id>"
+              $ export IMPORT_FLINK_COMPUTE_POOL_ID="<flink_compute_pool_id>"
+              $ export IMPORT_FLINK_API_KEY="<flink_api_key>"
+              $ export IMPORT_FLINK_API_SECRET="<flink_api_secret>"
+              $ export IMPORT_FLINK_REST_ENDPOINT="<flink_rest_endpoint>"
+              $ export IMPORT_FLINK_PRINCIPAL_ID="<flink_principal_id>"
+              $ terraform import confluent_flink_materialized_table.example env-abc123/lkc-xyz123/my_materialized_table
+
+              # Option #2: Manage a single Flink Materialized Table in the same Terraform workspace
+              $ terraform import confluent_flink_materialized_table.example env-abc123/lkc-xyz123/my_materialized_table
     confluent_flink_statement:
         subCategory: ""
         name: confluent_flink_statement
@@ -1715,12 +2361,105 @@ resources:
                   },
                   "statement": "CREATE TABLE random_int_table(ts TIMESTAMP_LTZ(3), random_value INT);"
                 }
+            - name: example
+              manifest: |-
+                {
+                  "compute_pool": [
+                    {
+                      "id": "${confluent_flink_compute_pool.example.id}"
+                    }
+                  ],
+                  "credentials": [
+                    {
+                      "key": "${confluent_api_key.env-admin-flink-api-key.id}",
+                      "secret": "${confluent_api_key.env-admin-flink-api-key.secret}"
+                    }
+                  ],
+                  "depends_on": [
+                    "${confluent_flink_connection.openai}"
+                  ],
+                  "environment": [
+                    {
+                      "id": "${data.confluent_environment.staging.id}"
+                    }
+                  ],
+                  "lifecycle": [
+                    {
+                      "prevent_destroy": true
+                    }
+                  ],
+                  "organization": [
+                    {
+                      "id": "${data.confluent_organization.main.id}"
+                    }
+                  ],
+                  "principal": [
+                    {
+                      "id": "${confluent_service_account.app-manager-flink.id}"
+                    }
+                  ],
+                  "properties": {
+                    "sql.current-catalog": "${data.confluent_environment.example.display_name}",
+                    "sql.current-database": "${data.confluent_kafka_cluster.example.display_name}"
+                  },
+                  "rest_endpoint": "${data.confluent_flink_region.main.rest_endpoint}",
+                  "statement": "CREATE MODEL `vector_encoding` INPUT (input STRING) OUTPUT (vector ARRAY\u003cFLOAT\u003e) WITH ('TASK' = 'classification', 'PROVIDER' = 'OPENAI', 'OPENAI.CONNECTION' = 'openai-connection');"
+                }
+              references:
+                compute_pool.id: confluent_flink_compute_pool.example.id
+                credentials.key: confluent_api_key.env-admin-flink-api-key.id
+                credentials.secret: confluent_api_key.env-admin-flink-api-key.secret
+                environment.id: data.confluent_environment.staging.id
+                organization.id: data.confluent_organization.main.id
+                principal.id: confluent_service_account.app-manager-flink.id
+                rest_endpoint: data.confluent_flink_region.main.rest_endpoint
+              dependencies:
+                confluent_flink_connection.openai: |-
+                    {
+                      "api_key": "${var.openai_api_key}",
+                      "compute_pool": [
+                        {
+                          "id": "${confluent_flink_compute_pool.example.id}"
+                        }
+                      ],
+                      "credentials": [
+                        {
+                          "key": "${confluent_api_key.env-admin-flink-api-key.id}",
+                          "secret": "${confluent_api_key.env-admin-flink-api-key.secret}"
+                        }
+                      ],
+                      "display_name": "openai-connection",
+                      "endpoint": "https://api.openai.com/v1/embeddings",
+                      "environment": [
+                        {
+                          "id": "${data.confluent_environment.staging.id}"
+                        }
+                      ],
+                      "lifecycle": [
+                        {
+                          "prevent_destroy": true
+                        }
+                      ],
+                      "organization": [
+                        {
+                          "id": "${data.confluent_organization.main.id}"
+                        }
+                      ],
+                      "principal": [
+                        {
+                          "id": "${confluent_service_account.app-manager-flink.id}"
+                        }
+                      ],
+                      "rest_endpoint": "${data.confluent_flink_region.main.rest_endpoint}",
+                      "type": "OPENAI"
+                    }
         argumentDocs:
             compute_pool: '- (Optional Configuration Block) supports the following:'
             credentials: '(Optional Configuration Block) supports the following:'
             credentials.properties: '- (Optional Map) The custom topic settings to set:'
-            credentials.properties_sensitive: '- (Optional Map) Block for sensitive statement properties:'
+            credentials.properties_sensitive: '- (Optional Map, legacy / not recommended) Block for sensitive statement properties. Prefer using confluent_flink_connection to manage credentials for external services like OpenAI. See the Manage Flink Connections documentation for details.'
             credentials.stopped: '- (Optional Boolean) The boolean flag is used to indicate the statement''s running status and to control whether the Flink Statement should be stopped or resumed. Defaults to false. Update it to true to stop the statement. Subsequently update it to false to resume the statement.'
+            data.confluent_flink_region.main.private_rest_endpoint: ', or'
             environment: '(Optional Configuration Block) supports the following:'
             id: '- (Required String) The ID of the Organization, for example, 1111aaaa-11aa-11aa-11aa-111111aaaaaa.'
             key: '- (Required String) The Flink API Key.'
@@ -1731,7 +2470,7 @@ resources:
             principal: '- (Optional Configuration Block) supports the following:'
             properties_sensitive.name: '- (Required String) The setting name, for example, sql.secrets.openaikey.'
             properties_sensitive.value: '- (Required String) The setting value, for example, s1234.'
-            rest_endpoint: '- (Optional String) The REST endpoint of the Flink region, for example, https://flink.us-east-1.aws.confluent.cloud).'
+            rest_endpoint: '- (Optional String) The REST endpoint of the Flink region. For example, for public networking: https://flink.us-east-1.aws.confluent.cloud. In the case of private networking, the endpoint might look like https://flink.pr1jy6.us-east-2.aws.confluent.cloud. You can construct it using either:'
             secret: '- (Required String, Sensitive) The Flink API Secret.'
             statement: '- (Required String) The raw SQL text statement, for example, SELECT CURRENT_TIMESTAMP;.'
             statement_name: '- (Optional String) The ID of the Flink Statement, for example, cfeab4fe-b62c-49bd-9e99-51cc98c77a67.'
@@ -1763,7 +2502,7 @@ resources:
                       "region": "us-west-2"
                     }
                   ],
-                  "display_name": "my_gateway",
+                  "display_name": "my_egress_gateway",
                   "environment": [
                     {
                       "id": "${confluent_environment.development.id}"
@@ -1780,14 +2519,21 @@ resources:
         argumentDocs:
             account: '- (Required String) The AWS account ID associated with the Private Network Interface Gateway.'
             aws_egress_private_link_gateway: '(Optional Configuration Block) supports the following:'
+            aws_ingress_private_link_gateway: '(Optional Configuration Block) supports the following:'
             aws_private_network_interface_gateway: '(Optional Configuration Block) supports the following:'
             azure_egress_private_link_gateway: '(Optional Configuration Block) supports the following:'
-            display_name: '- (Optional String) The name of the Gateway.'
+            azure_ingress_private_link_gateway: '(Optional Configuration Block) supports the following:'
+            display_name: '- (Required String) The name of the Gateway.'
             environment: '(Required Configuration Block) supports the following:'
+            gcp_ingress_private_service_connect_gateway: '(Optional Configuration Block) supports the following:'
             id: '- (Required String) The ID of the Environment that the Gateway belongs to, for example, env-abc123.'
             principal_arn: '- (Required String) The principal ARN used by the AWS Egress Private Link Gateway, for example, arn:aws:iam::123456789012:tenant-1-role.'
+            private_link_service_alias: '- (Required String) Alias of the Confluent Cloud Private Link Service.'
+            private_link_service_resource_id: '- (Required String) Resource ID of the Confluent Cloud Private Link Service.'
+            private_service_connect_service_attachment: '- (Required String) URI of the Private Service Connect Service Attachment in Confluent Cloud.'
             region: '- (Required String) AWS region of the Gateway, for example, us-east-1.'
             subscription: '- (Required String) The Azure Subscription ID associated with the Confluent Cloud VPC, for example, 00000000-0000-0000-0000-000000000000.'
+            vpc_endpoint_service_name: '- (Required String) The ID of the AWS VPC Endpoint Service that can be used to establish connections for all zones, for example, com.amazonaws.vpce.us-west-2.vpce-svc-00000000000000000.'
             zones: '- (Required List of Strings) AWS availability zone ids of the Private Network Interface Gateway.'
         importStatements:
             - |-
@@ -1875,6 +2621,7 @@ resources:
                       "jwks_uri": "https://mycompany.okta.com/oauth2/default/v1/keys"
                     }
         argumentDocs:
+            assigned_resource_owner: '- (Optional String) The resource_id of the principal who will be assigned resource owner on the created identity pool. Principal can be group-mapping (group-xxx), user (u-xxx), service-account (sa-xxx) or identity-pool (pool-xxx).'
             description: '- (Required String) A description for the Identity Pool.'
             display_name: '- (Required String) A human-readable name for the Identity Pool.'
             filter: '- (Required String) A filter expression in Supported Common Expression Language (CEL) that specifies which identities can authenticate using your identity pool (see Set identity pool filters for more details).'
@@ -1885,7 +2632,18 @@ resources:
             - |-
               $ export CONFLUENT_CLOUD_API_KEY="<cloud_api_key>"
               $ export CONFLUENT_CLOUD_API_SECRET="<cloud_api_secret>"
+              # Only if your configuration sets assigned_resource_owner:
+              $ export IMPORT_IDENTITY_POOL_ASSIGNED_RESOURCE_OWNER="<assigned_resource_owner>"
               $ terraform import confluent_identity_pool.example op-abc123/pool-xyz456
+            - |-
+              # 1. Add assigned_resource_owner to the Identity Pool's configuration.
+              # 2. Remove the Identity Pool from Terraform state. This does not delete it.
+              $ terraform state rm confluent_identity_pool.example
+              # 3. With the credentials above still exported, import it again with the variable set to the configured value.
+              $ export IMPORT_IDENTITY_POOL_ASSIGNED_RESOURCE_OWNER="<assigned_resource_owner>"
+              $ terraform import confluent_identity_pool.example op-abc123/pool-xyz456
+              # 4. Confirm that the plan shows no changes.
+              $ terraform plan
     confluent_identity_provider:
         subCategory: ""
         name: confluent_identity_provider
@@ -1950,6 +2708,75 @@ resources:
               $ export CONFLUENT_CLOUD_API_KEY="<cloud_api_key>"
               $ export CONFLUENT_CLOUD_API_SECRET="<cloud_api_secret>"
               $ terraform import confluent_invitation.main i-gxxn1
+    confluent_ip_filter:
+        subCategory: ""
+        name: confluent_ip_filter
+        title: confluent_ip_filter Resource - terraform-provider-confluent
+        examples:
+            - name: management-filter
+              manifest: |-
+                {
+                  "filter_name": "Management API Rules",
+                  "ip_groups": [
+                    "${confluent_ip_group.example.id}"
+                  ],
+                  "resource_group": "management"
+                }
+              references:
+                ip_groups: confluent_ip_group.example.id
+            - name: multiple-filter
+              manifest: |-
+                {
+                  "filter_name": "Management, Schema, Flink, Kafka, and ksqlDB API Rules",
+                  "ip_groups": [
+                    "${confluent_ip_group.example.id}"
+                  ],
+                  "operation_groups": [
+                    "MANAGEMENT",
+                    "SCHEMA",
+                    "FLINK",
+                    "KAFKA_DATA",
+                    "KSQL"
+                  ],
+                  "resource_group": "multiple"
+                }
+              references:
+                ip_groups: confluent_ip_group.example.id
+        argumentDocs:
+            filter_name: '- (Required String) A human-readable name for an IP Filter. Can contain any unicode letter or number, the ASCII space character, or any of the following special characters: [, ], |, &, +, -, _, /, ., ,.'
+            id: '- (Required String) The ID of the IP Filter (e.g., ipf-abc123).'
+            ip_groups: '- (Required List of Strings) A list of IP Groups.'
+            operation_groups: '- (Optional List of Strings) Scope of resources covered by this IP Filter. Resource group must be set to ''multiple'' in order to use this property. Available operation groups include "MANAGEMENT", "SCHEMA", "CATALOG", "KAFKA_DISCOVERY", "KAFKA_MANAGEMENT", "LOGS", "METRICS", "FLINK", "KAFKA_DATA", and "KSQL". IP Filtering doesn''t support the "CATALOG", "LOGS", or "METRICS" operation groups. For more details, see Operation Groups. During update operations, note that the operation groups passed in will replace the list of existing operation groups (passing in an empty list will remove all operation groups) from the filter (in line with the behavior for ip_groups attribute).'
+            resource_group: '- (Required String) Scope of resources covered by this IP Filter. Available resource groups include "management" and "multiple".'
+            resource_scope: '- (Optional String) A CRN that specifies the scope of the IP Filter, specifically the organization or environment. Without specifying this property, the IP Filter would apply to the whole organization. For example, "crn://confluent.cloud/organization=1111aaaa-11aa-11aa-11aa-111111aaaaaa" or data.confluent_organization.resource_name.'
+        importStatements:
+            - |-
+              $ export CONFLUENT_CLOUD_API_KEY="<cloud_api_key>"
+              $ export CONFLUENT_CLOUD_API_SECRET="<cloud_api_secret>"
+              $ terraform import confluent_ip_filter.example ipf-abc123
+    confluent_ip_group:
+        subCategory: ""
+        name: confluent_ip_group
+        title: confluent_ip_group Resource - terraform-provider-confluent
+        examples:
+            - name: example
+              manifest: |-
+                {
+                  "cidr_blocks": [
+                    "192.168.0.0/24",
+                    "192.168.7.0/24"
+                  ],
+                  "group_name": "CorpNet"
+                }
+        argumentDocs:
+            cidr_blocks: '- (Required List of Strings) A list of CIDRs.'
+            group_name: '- (Required String) A human-readable name for an IP Group. Can contain any unicode letter or number, the ASCII space character, or any of the following special characters: [, ], |, &, +, -, _, /, ., ,.'
+            id: '- (Required String) The ID of the IP Group (e.g., ipg-abc123).'
+        importStatements:
+            - |-
+              $ export CONFLUENT_CLOUD_API_KEY="<cloud_api_key>"
+              $ export CONFLUENT_CLOUD_API_SECRET="<cloud_api_secret>"
+              $ terraform import confluent_ip_group.example ipg-abc123
     confluent_kafka_acl:
         subCategory: ""
         name: confluent_kafka_acl
@@ -2016,7 +2843,7 @@ resources:
             principal: '- (Required String) The principal for the ACL.'
             resource_name: '- (Required String) The resource name for the ACL. Must be kafka-cluster if resource_type equals to CLUSTER.'
             resource_type: '- (Required String) The type of the resource. Accepted values are: TOPIC, GROUP, CLUSTER, TRANSACTIONAL_ID, DELEGATION_TOKEN. See Authorization using ACLs to find definitions of resource types and mappings of (resource_type, operation) to one or more Kafka APIs or request types.'
-            rest_endpoint: '- (Optional String) The REST endpoint of the Kafka cluster, for example, https://pkc-00000.us-central1.gcp.confluent.cloud:443.'
+            rest_endpoint: '- (Optional String) The REST endpoint of the Kafka cluster, for example, https://pkc-00000.us-central1.gcp.confluent.cloud:443. This attribute is optional at the resource level because the REST endpoint can also be set in the provider block as kafka_rest_endpoint or with the KAFKA_REST_ENDPOINT environment variable. One of these is required. See Option #1 for more details.'
             secret: '- (Required String, Sensitive) The Kafka API Secret.'
         importStatements:
             - |-
@@ -2069,6 +2896,7 @@ resources:
               references:
                 environment.id: confluent_environment.development.id
                 kafka_cluster.id: confluent_kafka_cluster.dedicated.id
+                principals: confluent_service_account.app_manager.id
         argumentDocs:
             description: '- (Optional String) The description of the Kafka Client Quota.'
             display_name: '- (Required String) The name of the Kafka Client Quota.'
@@ -2478,6 +3306,7 @@ resources:
                     }
         argumentDocs:
             "1": ', 2, 3) since Azure does not have universal zone identifiers.'
+            access_point_id: '- (Required String) The ID of the Access Point that the endpoint corresponds to. Access Point IDs PUBLIC and PRIVATE_LINK are reserved.'
             api_version: '- (Required String) An API Version of the schema version of the Kafka cluster, for example, cmk/v2.'
             availability: '- (Required String) The availability zone configuration of the Kafka cluster. Accepted values are: SINGLE_ZONE, MULTI_ZONE, LOW, and HIGH.'
             basic: '- (Optional Configuration Block) The configuration of the Basic Kafka cluster.'
@@ -2487,13 +3316,17 @@ resources:
             bootstrap_endpoint: '- (Required String) The bootstrap endpoint used by Kafka clients to connect to the Kafka cluster. (e.g., SASL_SSL://pkc-00000.us-central1.gcp.confluent.cloud:9092).'
             cku: '- (Required Number) The number of Confluent Kafka Units (CKUs) for Dedicated cluster types. The minimum number of CKUs for SINGLE_ZONE dedicated clusters is 1 whereas MULTI_ZONE dedicated clusters must have 2 CKUs or more.'
             cloud: '- (Required String) The cloud service provider that runs the Kafka cluster. Accepted values are: AWS, AZURE, and GCP.'
+            connection_type: '- (Required String) The type of connection used for the endpoint (for example, PRIVATE_NETWORK_INTERFACE).'
             dedicated: '- (Optional Configuration Block) The configuration of the Dedicated Kafka cluster. It supports the following:'
+            deletion_protection: '- (Optional Boolean) Whether deletion protection is enabled for the Kafka cluster. When set to true, the Kafka cluster cannot be deleted until this attribute is set back to false. Defaults to false.'
             display_name: '- (Required String) The name of the Kafka cluster.'
+            endpoints: '- (Optional List) The list of endpoints for connecting to the Kafka cluster. These endpoints provide different network access methods or regions for connecting to the cluster:'
             enterprise: '- (Optional Configuration Block) The configuration of the Enterprise Kafka cluster.'
             freight: '- (Optional Configuration Block) The configuration of the Freight Kafka cluster.'
             id: '- (Required String) The ID of the Environment that the Kafka cluster belongs to, for example, env-abc123.'
             kind: '- (Required String) A kind of the Kafka cluster, for example, Cluster.'
-            rbac_crn: '- (Required String) The Confluent Resource Name of the Kafka cluster, for example, crn://confluent.cloud/organization=1111aaaa-11aa-11aa-11aa-111111aaaaaa/environment=env-abc123/cloud-cluster=lkc-abc123.'
+            max_ecku: '- (Optional Number) The maximum number of Elastic Confluent Kafka Units (eCKUs) that Kafka clusters should auto-scale to. Kafka clusters with "HIGH" availability must have at least two eCKUs.'
+            rbac_crn: '- (Required String) The Confluent Resource Name (CRN) of the Kafka cluster, for example, crn://confluent.cloud/organization=1111aaaa-11aa-11aa-11aa-111111aaaaaa/environment=env-abc123/cloud-cluster=lkc-abc123. Some resources, like topics, require appending the Kafka cluster ID for creating role bindings, for example, /kafka=lkc-123abc. For more information, see confluent_role_binding Resource.'
             region: '- (Required String) The cloud service provider region where the Kafka cluster is running, for example, us-west-2. See Cloud Providers and Regions for a full list of options for AWS, Azure, and GCP.'
             rest_endpoint: '- (Required String) The REST endpoint of the Kafka cluster (e.g., https://pkc-00000.us-central1.gcp.confluent.cloud:443).'
             standard: '- (Optional Configuration Block) The configuration of the Standard Kafka cluster.'
@@ -2983,11 +3816,13 @@ resources:
                 When resolution is PRIVATE, clusters in this network only require private DNS to resolve cluster endpoints.
                 The Confluent Cloud Console uses resolution = PRIVATE.
             dns_domain: '- (Optional String) The root DNS domain for the network, for example, pr123a.us-east-2.aws.confluent.cloud if applicable. Present on Networks that support Private Link.'
-            endpoint_suffix: '- (Optional String) The endpoint suffix for the network, if applicable. It can take various forms (for example, .pr1jy6.us-east-2.aws.confluent.cloud or -pr1jy6.us-east-2.aws.confluent.cloud). Full service endpoints can be constructed by appending the service identifier to the beginning of the endpoint suffix. For example, the Flink REST endpoint can be constructed by adding flink — that is, https://flink + endpoint_suffix; namely, https://flink.pr1jy6.us-east-2.aws.confluent.cloud.'
+            endpoint_suffix: '- (Optional String) The endpoint suffix for the network, if applicable. It can take various forms (for example, .pr1jy6.us-east-2.aws.confluent.cloud or -pr1jy6.us-east-2.aws.confluent.cloud). Full service endpoints can be constructed by appending the service identifier to the beginning of the endpoint suffix.'
             environment: '(Required Configuration Block) supports the following:'
             environment.id: '- (Required String) The ID of the Environment that the Network belongs to, for example, env-abc123.'
+            flink: — that is, https://flink + endpoint_suffix; namely, https://flink.pr1jy6.us-east-2.aws.confluent.cloud or https://flink${data.confluent_network.main.endpoint_suffix}
             gateway: '(Optional Configuration Block) supports the following:'
             gcp: '- (Optional Configuration Block) The GCP-specific network details if available. It supports the following:'
+            https://lsrc-abc123: + endpoint_suffix; namely, https://lsrc-abc123.pr1jy6.us-east-2.aws.confluent.cloud or https://${data.confluent_schema_registry_cluster.example.id}${data.confluent_network.main.endpoint_suffix}.
             id: '- (Required String) The ID of the Network, for example, n-abc123.'
             private_link_endpoint_service: '- (Optional String) The endpoint service of the Confluent Cloud VPC (used for PrivateLink) if available.'
             private_link_service_aliases: '- (Optional Map) The mapping of zones to Private Link Service Aliases if available. Keys are zone names, for example, 1 and values are Azure Private Link Service Aliases, for example, s-nk99e-privatelink-1.8c43dcd0-695c-1234-bc35-11fe6abb303a.centralus.azure.privatelinkservice.'
@@ -3137,6 +3972,144 @@ resources:
               $ export CONFLUENT_CLOUD_API_KEY="<cloud_api_key>"
               $ export CONFLUENT_CLOUD_API_SECRET="<cloud_api_secret>"
               $ terraform import confluent_network_link_service.my_nls env-abc123/nls-abc123
+    confluent_notifications_integration:
+        subCategory: ""
+        name: confluent_notifications_integration
+        title: confluent_notifications_integration Resource - terraform-provider-confluent
+        examples:
+            - name: example
+              manifest: |-
+                {
+                  "description": "A Slack channel integration",
+                  "display_name": "Slack integration",
+                  "slack_target": [
+                    {
+                      "webhook_url": "https://hooks.slack.com/services/{id}/{id}/{id}"
+                    }
+                  ]
+                }
+        argumentDocs:
+            api_version: '- (Required String) API Version defines the schema version of this representation of a resource.'
+            description: '- (Optional String) A human readable description for the particular integration'
+            display_name: '- (Required String) A human readable name for the particular integration'
+            id: '- (Required String) The ID of the Integration, for example, int-abc123.'
+            in_app_target: '- (Optional Configuration Block) Supports the following:'
+            kind: '- (Required String) Kind defines the object this REST resource represents.'
+            ms_teams_target: '- (Optional Configuration Block) Supports the following:'
+            resource_name: '- (Required String) The Confluent Resource Name of the Integration.'
+            role_email_target: '- (Optional Configuration Block) Supports the following:'
+            role_name: '- (String) name of the role'
+            slack_target: '- (Optional Configuration Block) Supports the following:'
+            url: '- (Required String) URL endpoint for the webhook'
+            user: '- (String) Reference to the user'
+            user_email_target: '- (Optional Configuration Block) Supports the following:'
+            webhook_target: '- (Optional Configuration Block) Supports the following:'
+            webhook_url: '- (Required String) Slack Webhook URL for the particular Slack channel'
+        importStatements:
+            - |-
+              $ export CONFLUENT_CLOUD_API_KEY="<cloud_api_key>"
+              $ export CONFLUENT_CLOUD_API_SECRET="<cloud_api_secret>"
+              $ terraform import confluent_notifications_integration.example int-abc123
+    confluent_notifications_resource_preference:
+        subCategory: ""
+        name: confluent_notifications_resource_preference
+        title: confluent_notifications_resource_preference Resource - terraform-provider-confluent
+        examples:
+            - name: example
+              manifest: |-
+                {
+                  "current_state": "DISABLED",
+                  "resource": "${confluent_environment.example.resource_name}",
+                  "resource_type": "ENVIRONMENT"
+                }
+              references:
+                resource: confluent_environment.example.resource_name
+              dependencies:
+                confluent_environment.example: |-
+                    {
+                      "display_name": "example"
+                    }
+        argumentDocs:
+            api_version: '- (Required String) API Version defines the schema version of this representation of a resource.'
+            current_state: '- (Optional String) Denotes the state of the resource preference. When the resource preference is ENABLED, the user will receive notifications for the Confluent Cloud resource. If the resource preference is DISABLED, the user will not receive any notification for the resource. Note that, you will still receive notifications for REQUIRED notification type even when it is DISABLED.'
+            id: '- (Required String) The ID of the Resource Preference, for example, res-abc123.'
+            kind: '- (Required String) Kind defines the object this REST resource represents.'
+            resource: '- (Required String) Denotes the Confluent Cloud resource definition.'
+            resource_name: '- (Required String) The Confluent Resource Name of the Resource Preference.'
+            resource_type: '- (Required String) Denotes the Confluent Cloud resource type.'
+        importStatements:
+            - |-
+              $ export CONFLUENT_CLOUD_API_KEY="<cloud_api_key>"
+              $ export CONFLUENT_CLOUD_API_SECRET="<cloud_api_secret>"
+              $ terraform import confluent_notifications_resource_preference.example res-abc123
+    confluent_notifications_resource_subscription:
+        subCategory: ""
+        name: confluent_notifications_resource_subscription
+        title: confluent_notifications_resource_subscription Resource - terraform-provider-confluent
+        examples:
+            - name: example
+              manifest: |-
+                {
+                  "current_state": "ENABLED",
+                  "integrations": [
+                    "${confluent_notifications_integration.example.id}"
+                  ],
+                  "notification_type": [
+                    {
+                      "id": "nt-Bp3ab"
+                    }
+                  ],
+                  "resource": "${confluent_kafka_cluster.example.rbac_crn}/connector=${confluent_connector.example.config_nonsensitive[\"name\"]}",
+                  "resource_type": "CONNECTOR"
+                }
+              references:
+                integrations: confluent_notifications_integration.example.id
+        argumentDocs:
+            api_version: '- (Required String) API Version defines the schema version of this representation of a resource.'
+            current_state: '- (Optional String) Denotes the state of the resource subscription. When the resource subscription is ENABLED, the user will receive notifications of the configured notification type for the Confluent Cloud resource. If the resource subscription is DISABLED, the user will not receive them. Note that, you will still receive notifications for REQUIRED notification type even when it is DISABLED.'
+            id: '- (Required String) The ID of the Notification Type.'
+            integrations: '- (Required Set of Strings) Integrations to which notifications are to be sent.'
+            kind: '- (Required String) Kind defines the object this REST resource represents.'
+            notification_type: '- (Required Configuration Block) The type of notification to subscribe to. Supports the following:'
+            resource: '- (Required String) Denotes the Confluent Cloud resource definition.'
+            resource_name: '- (Required String) The Confluent Resource Name of the Resource Subscription.'
+            resource_type: '- (Required String) Denotes the Confluent Cloud resource type.'
+        importStatements:
+            - |-
+              $ export CONFLUENT_CLOUD_API_KEY="<cloud_api_key>"
+              $ export CONFLUENT_CLOUD_API_SECRET="<cloud_api_secret>"
+              $ terraform import confluent_notifications_resource_subscription.example res-abc123
+    confluent_notifications_subscription:
+        subCategory: ""
+        name: confluent_notifications_subscription
+        title: confluent_notifications_subscription Resource - terraform-provider-confluent
+        examples:
+            - name: example
+              manifest: |-
+                {
+                  "current_state": "ENABLED",
+                  "integrations": [
+                    ""
+                  ],
+                  "notification_type": [
+                    {
+                      "id": "not-abc123"
+                    }
+                  ]
+                }
+        argumentDocs:
+            api_version: '- (Required String) API Version defines the schema version of this representation of a resource.'
+            current_state: '- (Optional String) Denotes the state of the subscription. When the subscription is ENABLED, the user will receive notification on the configured integrations. If the subscription is DISABLED, the user will not receive any notification for the configured notification type. Note that, you cannot disable a subscription for REQUIRED notification type.'
+            id: '- (Required String) The ID of the Notification Type.'
+            integrations: '- (Required Set of Strings) Integrations to which notifications are to be sent.'
+            kind: '- (Required String) Kind defines the object this REST resource represents.'
+            notification_type: '- (Required Configuration Block) The type of notification to subscribe to. Supports the following:'
+            resource_name: '- (Required String) The Confluent Resource Name of the Subscription.'
+        importStatements:
+            - |-
+              $ export CONFLUENT_CLOUD_API_KEY="<cloud_api_key>"
+              $ export CONFLUENT_CLOUD_API_SECRET="<cloud_api_secret>"
+              $ terraform import confluent_notifications_subscription.example sub-abc123
     confluent_peering:
         subCategory: ""
         name: confluent_peering
@@ -3336,6 +4309,37 @@ resources:
               $ export CONFLUENT_CLOUD_API_KEY="<cloud_api_key>"
               $ export CONFLUENT_CLOUD_API_SECRET="<cloud_api_secret>"
               $ terraform import confluent_peering.my_peer env-abc123/peer-abc123
+    confluent_plugin:
+        subCategory: ""
+        name: confluent_plugin
+        title: confluent_plugin Resource - terraform-provider-confluent
+        examples:
+            - name: source
+              manifest: |-
+                {
+                  "cloud": "AWS",
+                  "description": "Custom connect plugin for versioning.",
+                  "display_name": "Plugin-1",
+                  "environment": [
+                    {
+                      "id": "env-devc0k7oxp"
+                    }
+                  ]
+                }
+        argumentDocs:
+            api_version: '- (Required String) The API Version of the schema version of the plugin, for example, ccpm/v1.'
+            cloud: '- (Required String) Cloud provider where the Custom Connector Plugin archive is uploaded. Accepted values are: AWS, AZURE, GCP.'
+            description: '- (Optional String) The description of the Plugin.'
+            display_name: '- (Required String) The name of the Plugin.'
+            environment: '(Required Configuration Block) supports the following:'
+            id: '- (Required String) The ID of the Environment, for example, env-abc123.'
+            kind: '- (Required String) The kind of the Plugin, for example, CustomConnectPlugin.'
+            runtime_language: '- (Optional String) Runtime language of the plugin.'
+        importStatements:
+            - |-
+              $ export CONFLUENT_CLOUD_API_KEY="<cloud_api_key>"
+              $ export CONFLUENT_CLOUD_API_SECRET="<cloud_api_secret>"
+              $ terraform import confluent_plugin.main env-123/ccp-abc123xyz
     confluent_private_link_access:
         subCategory: ""
         name: confluent_private_link_access
@@ -3549,9 +4553,9 @@ resources:
             environment: '(Required Configuration Block) supports the following:'
             gcp: '- (Optional Configuration Block) supports the following:'
             id: '- (Required String) The ID of the Environment that the Private Link Attachment belongs to, for example env-xyz456.'
-            'private_link_service_alias ': '- (Required String) Azure Private Link service alias for the availability zone.'
-            private_link_service_resource_id: '- (Required String) Azure Private Link service resource id for the availability zone.'
-            private_service_connect_connection_id: '- (Required String) GCP Private Service Connect ID used to establish connections for all zones.'
+            private_link_service_alias: '- (Required String) Azure Private Link service alias for the availability zone.'
+            private_link_service_resource_id: '- (Required String) Azure Private Link service resource ID for the availability zone.'
+            private_service_connect_service_attachment: '- (Required String) The ID of the GCP Private Service Connect Service Attachment on Confluent Cloud.'
             region: '- (Required String) The cloud service provider region where the resources to be accessed using the Private Link Attachment are located.'
             resource_name: '- (Required String) The Confluent Resource Name of the Private Link Attachment, for example crn://confluent.cloud/organization=1111aaaa-11aa-11aa-11aa-111111aaaaaa/environment=env-75gxp2/private-link-attachment=platt-1q0ky0.'
             vpc_endpoint_service_name: '- (Required String) AWS VPC Endpoint Service that can be used to establish connections for all zones, for example com.amazonaws.vpce.us-west-2.vpce-svc-0d3be37e21708ecd3.'
@@ -3689,6 +4693,245 @@ resources:
               $ export CONFLUENT_CLOUD_API_KEY="<cloud_api_key>"
               $ export CONFLUENT_CLOUD_API_SECRET="<cloud_api_secret>"
               $ terraform import confluent_provider_integration.main env-abc123/cspi-4xg0q
+    confluent_provider_integration_authorization:
+        subCategory: ""
+        name: confluent_provider_integration_authorization
+        title: confluent_provider_integration_authorization Resource - terraform-provider-confluent
+        examples:
+            - name: azure
+              manifest: |-
+                {
+                  "azure": [
+                    {
+                      "customer_azure_tenant_id": "${var.azure_tenant_id}"
+                    }
+                  ],
+                  "environment": [
+                    {
+                      "id": "${var.environment_id}"
+                    }
+                  ],
+                  "provider_integration_id": "${confluent_provider_integration_setup.azure.id}"
+                }
+              references:
+                azure.customer_azure_tenant_id: var.azure_tenant_id
+                environment.id: var.environment_id
+                provider_integration_id: confluent_provider_integration_setup.azure.id
+              dependencies:
+                azuread_service_principal.confluent: |-
+                    {
+                      "client_id": "${confluent_provider_integration_authorization.azure.azure[0].confluent_multi_tenant_app_id}"
+                    }
+                confluent_provider_integration_setup.azure: |-
+                    {
+                      "cloud": "AZURE",
+                      "display_name": "azure-integration",
+                      "environment": [
+                        {
+                          "id": "${var.environment_id}"
+                        }
+                      ]
+                    }
+            - name: azure
+              manifest: |-
+                {
+                  "azure": [
+                    {
+                      "customer_azure_tenant_id": "${var.azure_tenant_id}"
+                    }
+                  ],
+                  "environment": [
+                    {
+                      "id": "${var.environment_id}"
+                    }
+                  ],
+                  "provider_integration_id": "${confluent_provider_integration_setup.azure.id}"
+                }
+              references:
+                azure.customer_azure_tenant_id: var.azure_tenant_id
+                environment.id: var.environment_id
+                provider_integration_id: confluent_provider_integration_setup.azure.id
+              dependencies:
+                confluent_provider_integration_setup.azure: |-
+                    {
+                      "cloud": "AZURE",
+                      "display_name": "azure-integration",
+                      "environment": [
+                        {
+                          "id": "${var.environment_id}"
+                        }
+                      ]
+                    }
+            - name: gcp
+              manifest: |-
+                {
+                  "environment": [
+                    {
+                      "id": "${var.environment_id}"
+                    }
+                  ],
+                  "gcp": [
+                    {
+                      "customer_google_service_account": "${var.gcp_service_account}"
+                    }
+                  ],
+                  "provider_integration_id": "${confluent_provider_integration_setup.gcp.id}"
+                }
+              references:
+                environment.id: var.environment_id
+                gcp.customer_google_service_account: var.gcp_service_account
+                provider_integration_id: confluent_provider_integration_setup.gcp.id
+              dependencies:
+                confluent_provider_integration_setup.gcp: |-
+                    {
+                      "cloud": "GCP",
+                      "display_name": "gcp-integration",
+                      "environment": [
+                        {
+                          "id": "${var.environment_id}"
+                        }
+                      ]
+                    }
+                google_project_iam_member.confluent_token_creator: |-
+                    {
+                      "condition": [
+                        {
+                          "description": "Allow Confluent Cloud to impersonate the customer service account",
+                          "expression": "request.auth.claims.sub == '${confluent_provider_integration_authorization.gcp.gcp[0].google_service_account}'",
+                          "title": "Confluent Cloud Access"
+                        }
+                      ],
+                      "member": "serviceAccount:${confluent_provider_integration_authorization.gcp.gcp[0].google_service_account}",
+                      "project": "${var.gcp_project_id}",
+                      "role": "roles/iam.serviceAccountTokenCreator"
+                    }
+            - name: gcp
+              manifest: |-
+                {
+                  "environment": [
+                    {
+                      "id": "${var.environment_id}"
+                    }
+                  ],
+                  "gcp": [
+                    {
+                      "customer_google_service_account": "${var.gcp_service_account}"
+                    }
+                  ],
+                  "provider_integration_id": "${confluent_provider_integration_setup.gcp.id}"
+                }
+              references:
+                environment.id: var.environment_id
+                gcp.customer_google_service_account: var.gcp_service_account
+                provider_integration_id: confluent_provider_integration_setup.gcp.id
+              dependencies:
+                confluent_provider_integration_setup.gcp: |-
+                    {
+                      "cloud": "GCP",
+                      "display_name": "gcp-integration",
+                      "environment": [
+                        {
+                          "id": "${var.environment_id}"
+                        }
+                      ]
+                    }
+        argumentDocs:
+            azure: '- (Optional Configuration Block) Azure-specific configuration. Required for Azure integrations. It supports the following:'
+            confluent_multi_tenant_app_id: '- (Computed String) Confluent Multi-Tenant App ID used to access customer Azure resources.'
+            customer_azure_tenant_id: '- (Required String) Customer''s Azure Tenant ID.'
+            customer_google_service_account: '- (Required String) Customer''s Google Service Account that Confluent Cloud impersonates.'
+            environment: '- (Required Configuration Block) supports the following:'
+            gcp: '- (Optional Configuration Block) GCP-specific configuration. Required for GCP integrations. It supports the following:'
+            google_service_account: '- (Computed String) Google Service Account that Confluent Cloud uses for impersonation.'
+            id: '- (Required String) The ID of the Environment that the Provider Integration belongs to, for example, env-abc123.'
+            provider_integration_id: '- (Required String) The ID of the provider integration to authorize.'
+        importStatements:
+            - |-
+              $ export CONFLUENT_CLOUD_API_KEY="<cloud_api_key>"
+              $ export CONFLUENT_CLOUD_API_SECRET="<cloud_api_secret>"
+              $ terraform import confluent_provider_integration_authorization.main env-abc123/cspi-4xg0q
+    confluent_provider_integration_setup:
+        subCategory: ""
+        name: confluent_provider_integration_setup
+        title: confluent_provider_integration_setup Resource - terraform-provider-confluent
+        examples:
+            - name: azure
+              manifest: |-
+                {
+                  "cloud": "AZURE",
+                  "display_name": "azure-integration",
+                  "environment": [
+                    {
+                      "id": "${confluent_environment.staging.id}"
+                    }
+                  ]
+                }
+              references:
+                environment.id: confluent_environment.staging.id
+              dependencies:
+                confluent_environment.staging: |-
+                    {
+                      "display_name": "Staging",
+                      "stream_governance": [
+                        {
+                          "package": "ESSENTIALS"
+                        }
+                      ]
+                    }
+                confluent_provider_integration_authorization.azure: |-
+                    {
+                      "azure": [
+                        {
+                          "customer_azure_tenant_id": "12345678-1234-1234-1234-123456789abc"
+                        }
+                      ],
+                      "environment": [
+                        {
+                          "id": "${confluent_environment.staging.id}"
+                        }
+                      ],
+                      "provider_integration_id": "${confluent_provider_integration_setup.azure.id}"
+                    }
+            - name: gcp
+              manifest: |-
+                {
+                  "cloud": "GCP",
+                  "display_name": "gcp-integration",
+                  "environment": [
+                    {
+                      "id": "${confluent_environment.staging.id}"
+                    }
+                  ]
+                }
+              references:
+                environment.id: confluent_environment.staging.id
+              dependencies:
+                confluent_provider_integration_authorization.gcp: |-
+                    {
+                      "environment": [
+                        {
+                          "id": "${confluent_environment.staging.id}"
+                        }
+                      ],
+                      "gcp": [
+                        {
+                          "customer_google_service_account": "my-sa@my-project.iam.gserviceaccount.com"
+                        }
+                      ],
+                      "provider_integration_id": "${confluent_provider_integration_setup.gcp.id}"
+                    }
+        argumentDocs:
+            cloud: '- (Required String) The cloud service provider. Supported values are AZURE and GCP.'
+            display_name: '- (Required String) The name of the Provider Integration.'
+            environment: '- (Required Configuration Block) supports the following:'
+            id: '- (Required String) The ID of the Environment that the Provider Integration belongs to, for example, env-abc123.'
+            status: '- (Required String) The status of the Provider Integration. Values are DRAFT and CREATED.'
+            usages: '- (Required List of Strings) List of resource CRNs where this provider integration is being used.'
+        importStatements:
+            - |-
+              $ export CONFLUENT_CLOUD_API_KEY="<cloud_api_key>"
+              $ export CONFLUENT_CLOUD_API_SECRET="<cloud_api_secret>"
+              $ terraform import confluent_provider_integration_setup.main env-abc123/cspi-4xg0q
     confluent_role_binding:
         subCategory: ""
         name: confluent_role_binding
@@ -3707,6 +4950,16 @@ resources:
               manifest: |-
                 {
                   "crn_pattern": "${confluent_environment.stag.resource_name}",
+                  "principal": "User:${confluent_service_account.test.id}",
+                  "role_name": "EnvironmentAdmin"
+                }
+              references:
+                crn_pattern: confluent_environment.stag.resource_name
+            - name: environment-example-rb-skip-sync
+              manifest: |-
+                {
+                  "crn_pattern": "${confluent_environment.stag.resource_name}",
+                  "disable_wait_for_ready": true,
                   "principal": "User:${confluent_service_account.test.id}",
                   "role_name": "EnvironmentAdmin"
                 }
@@ -3813,6 +5066,20 @@ resources:
                   "principal": "User:${confluent_service_account.test.id}",
                   "role_name": "DeveloperRead"
                 }
+            - name: subject-with-special-characters-example-rb
+              manifest: |-
+                {
+                  "crn_pattern": "${data.confluent_schema_registry_cluster.example.resource_name}/subject=${urlencode(\"grxevents/private/billing\")}",
+                  "principal": "User:${confluent_service_account.test.id}",
+                  "role_name": "DeveloperRead"
+                }
+            - name: subject-with-special-characters-prefix-example-rb
+              manifest: |-
+                {
+                  "crn_pattern": "${data.confluent_schema_registry_cluster.example.resource_name}/subject=${urlencode(\"grxevents/private/billing\")}*",
+                  "principal": "User:${confluent_service_account.test.id}",
+                  "role_name": "DeveloperRead"
+                }
             - name: kek-example-rb
               manifest: |-
                 {
@@ -3820,8 +5087,67 @@ resources:
                   "principal": "User:${confluent_service_account.test.id}",
                   "role_name": "DeveloperRead"
                 }
+            - name: flink-developer-compute-pool-example-rb
+              manifest: |-
+                {
+                  "crn_pattern": "${confluent_environment.stag.resource_name}/flink-region=${confluent_flink_compute_pool.example.cloud}.${confluent_flink_compute_pool.example.region}/compute-pool=${confluent_flink_compute_pool.example.id}",
+                  "principal": "User:${confluent_service_account.test.id}",
+                  "role_name": "FlinkDeveloper"
+                }
+            - name: app-manager-kafka-cluster-admin-skip-sync
+              manifest: |-
+                {
+                  "crn_pattern": "${confluent_kafka_cluster.standard.rbac_crn}",
+                  "disable_wait_for_ready": true,
+                  "principal": "User:${confluent_service_account.app-manager.id}",
+                  "role_name": "CloudClusterAdmin"
+                }
+              references:
+                crn_pattern: confluent_kafka_cluster.standard.rbac_crn
+              dependencies:
+                confluent_kafka_topic.orders: |-
+                    {
+                      "credentials": [
+                        {
+                          "key": "${confluent_api_key.app-manager-kafka-api-key.id}",
+                          "secret": "${confluent_api_key.app-manager-kafka-api-key.secret}"
+                        }
+                      ],
+                      "depends_on": [
+                        "${time_sleep.wait_360_seconds_after_role_binding}"
+                      ],
+                      "kafka_cluster": [
+                        {
+                          "id": "${confluent_kafka_cluster.standard.id}"
+                        }
+                      ],
+                      "rest_endpoint": "${confluent_kafka_cluster.standard.rest_endpoint}",
+                      "topic_name": "orders"
+                    }
+                time_sleep.wait_360_seconds_after_role_binding: |-
+                    {
+                      "create_duration": "360s",
+                      "depends_on": [
+                        "${confluent_role_binding.app-manager-kafka-cluster-admin-skip-sync}"
+                      ]
+                    }
+            - name: subject-with-special-characters
+              manifest: |-
+                {
+                  "crn_pattern": "${data.confluent_schema_registry_cluster.example.resource_name}/subject=${urlencode(\"grxevents/private/billing\")}",
+                  "principal": "User:${confluent_service_account.test.id}",
+                  "role_name": "DeveloperRead"
+                }
+            - name: subject-with-special-characters-prefix
+              manifest: |-
+                {
+                  "crn_pattern": "${data.confluent_schema_registry_cluster.example.resource_name}/subject=${urlencode(\"grxevents/private/billing\")}*",
+                  "principal": "User:${confluent_service_account.test.id}",
+                  "role_name": "DeveloperRead"
+                }
         argumentDocs:
-            crn_pattern: '- (Required String) A Confluent Resource Name(CRN) that specifies the scope and resource patterns necessary for the role to bind.'
+            crn_pattern: '- (Required String) A Confluent Resource Name (CRN) that specifies the scope and resource patterns necessary for the role to bind.'
+            disable_wait_for_ready: '- (Optional Boolean) An optional flag to disable wait-for-readiness on create. Must be unset when importing. Defaults to false.'
             id: '- (Required String) The ID of the Role Binding (e.g., rb-f3a90de).'
             principal: '- (Required String) A principal User to bind the role to, for example, "User:u-111aaa" for binding to a user "u-111aaa", or "User:sa-111aaa" for binding to a service account "sa-111aaa".'
             role_name: '- (Required String) A name of the role to bind to the principal. See Confluent Cloud RBAC Roles for a full list of supported role names.'
@@ -3830,6 +5156,45 @@ resources:
               $ export CONFLUENT_CLOUD_API_KEY="<cloud_api_key>"
               $ export CONFLUENT_CLOUD_API_SECRET="<cloud_api_secret>"
               $ terraform import confluent_role_binding.my_rb rb-f3a90de
+    confluent_rtce_topic:
+        subCategory: ""
+        name: confluent_rtce_topic
+        title: confluent_rtce_topic Resource - terraform-provider-confluent
+        examples:
+            - name: example
+              manifest: |-
+                {
+                  "cloud": "AWS",
+                  "description": "Customer orders table for real-time analytics",
+                  "environment": [
+                    {
+                      "id": "env-00000"
+                    }
+                  ],
+                  "kafka_cluster": [
+                    {
+                      "id": "lkc-00000"
+                    }
+                  ],
+                  "region": "us-west-2",
+                  "topic_name": "orders_topic"
+                }
+        argumentDocs:
+            api_version: '- (Required String) API Version defines the schema version of this representation of a resource.'
+            cloud: '- (Required String) The cloud provider where the RTCE topic is deployed.'
+            description: '- (Required String) A model-readable description of the RTCE topic.'
+            environment: '- (Required Configuration Block) The environment to which the target Kafka cluster belongs. Supports the following:'
+            id: '- (Required String) The ID of the Environment.'
+            kafka_cluster: '- (Required Configuration Block) The Kafka cluster containing the topic to be materialized. Supports the following:'
+            kind: '- (Required String) Kind defines the object this REST resource represents.'
+            region: '- (Required String) The cloud region where the RTCE topic is deployed.'
+            resource_name: '- (Required String) The Confluent Resource Name of the resource.'
+            topic_name: '- (Required String) The Kafka topic name containing the data for the RTCE topic.'
+        importStatements:
+            - |-
+              $ export CONFLUENT_CLOUD_API_KEY="<cloud_api_key>"
+              $ export CONFLUENT_CLOUD_API_SECRET="<cloud_api_secret>"
+              $ terraform import confluent_rtce_topic.example env-abc123/lkc-abc123/orders_topic
     confluent_schema:
         subCategory: ""
         name: confluent_schema
@@ -3936,6 +5301,34 @@ resources:
                           ],
                           "type": "ENCRYPT"
                         }
+                      ],
+                      "encoding_rules": [
+                        {
+                          "kind": "TRANSFORM",
+                          "mode": "WRITEREAD",
+                          "name": "encryptCSPE",
+                          "params": {
+                            "encrypt.kek.name": "cspe-kek"
+                          },
+                          "tags": [
+                            "CSPE"
+                          ],
+                          "type": "ENCRYPT"
+                        }
+                      ],
+                      "migration_rules": [
+                        {
+                          "kind": "TRANSFORM",
+                          "mode": "WRITEREAD",
+                          "name": "encrypt",
+                          "params": {
+                            "encrypt.kek.name": "testkekM"
+                          },
+                          "tags": [
+                            "PIM"
+                          ],
+                          "type": "ENCRYPT"
+                        }
                       ]
                     }
                   ],
@@ -3981,38 +5374,83 @@ resources:
                   "schema": "${file(\"./schemas/avro/purchase_v2.avsc\")}",
                   "subject_name": "avro-purchase-value"
                 }
+            - name: avro-user-cspe
+              manifest: |-
+                {
+                  "format": "AVRO",
+                  "lifecycle": [
+                    {
+                      "prevent_destroy": true
+                    }
+                  ],
+                  "ruleset": [
+                    {
+                      "encoding_rules": [
+                        {
+                          "kind": "TRANSFORM",
+                          "mode": "WRITEREAD",
+                          "name": "encryptSSN",
+                          "params": {
+                            "encrypt.kek.name": "my-kek-for-ssn"
+                          },
+                          "tags": [
+                            "SSN"
+                          ],
+                          "type": "ENCRYPT"
+                        },
+                        {
+                          "kind": "TRANSFORM",
+                          "mode": "WRITEREAD",
+                          "name": "encryptCreditCard",
+                          "params": {
+                            "encrypt.kek.name": "my-kek-for-cc"
+                          },
+                          "tags": [
+                            "CREDIT_CARD"
+                          ],
+                          "type": "ENCRYPT"
+                        }
+                      ]
+                    }
+                  ],
+                  "schema": "${file(\"./schemas/avro/user.avsc\")}",
+                  "subject_name": "avro-user-value"
+                }
         argumentDocs:
             credentials: '(Optional Configuration Block) supports the following:'
             credentials.format: '- (Required String) The format of the schema. Accepted values are: AVRO, PROTOBUF, and JSON.'
             credentials.hard_delete: '- (Optional Boolean) An optional flag to control whether a schema should be soft or hard deleted. Set it to true if you want to hard delete a schema on destroy (see Schema Deletion Guidelines for more details). Must be unset when importing. Defaults to false (soft delete).'
-            credentials.metadata: '- (Optional Block) See here for more details. Supports the following:'
-            credentials.recreate_on_update: '- (Optional Boolean) An optional flag to control whether a schema should be recreated on an update. Set it to true if you want to manage different schema versions using different resource instances. Must be set to the target value when importing. Defaults to false, which manages the latest schema version only. The resource instance always points to the latest schema version by supporting in-place updates.'
+            credentials.metadata: '- (Optional Block) See here for more details. Do not define an empty metadata {} block; only include it if you intend to define at least one properties, tags, or sensitive entry. Supports the following:'
+            credentials.recreate_on_update: '- (Optional Boolean) An optional flag to control whether a schema should be recreated on an update. Set it to true if you want to manage different schema versions using different resource instances. If set to true, this effectively makes the instance of the confluent_schema resource immutable. Any semantically meaningful change to the resource''s schema definition will result in an error during the terraform plan command, requiring the user to create a separate confluent_schema resource instance to manage the new schema version. This behavior is similar to, and effectively replaces, the use of prevent_destroy = true, enforcing separate instances of the confluent_schema resource for different schema versions. Must be set to the target value when importing. Defaults to false, which manages the latest schema version only. The resource instance always points to the latest schema version by supporting in-place updates.'
             credentials.ruleset: '- (Optional Block) The list of schema rules. See Data Contracts for Schema Registry for more details. For example, these rules can enforce that a field that contains sensitive information must be encrypted, or that a message containing an invalid age must be sent to a dead letter queue.'
             credentials.schema: '- (Required String) The schema string, for example, file("./schema_version_1.avsc").'
             credentials.schema_reference: '- (Optional List) The list of referenced schemas (see Schema References for more details):'
             credentials.skip_validation_during_plan: '- (Optional Boolean) An optional flag to control whether a schema should be validated during terraform plan. Set it to true if you want to skip schema validation during terraform plan. Defaults to false. Regardless of true or false for this flag, schema validation will be performed during terraform apply.'
             credentials.subject_name: '- (Required String) The name of the subject (in other words, the namespace), representing the subject under which the schema will be registered, for example, test-subject. Schemas evolve safely, following a compatibility mode defined, under a subject name.'
+            data.confluent_schema_registry_cluster.essentials.private_regional_rest_endpoints["us-east-2"]: ', or'
             disabled: '- (Optional Boolean) The boolean flag to control whether the rule should be disabled. Defaults to false.'
             doc: '- (Optional String) An optional description of the rule. Defaults to "".'
             domain_rules: '- (Optional Block) supports the following:'
+            encoding_rules: '- (Optional Block) supports the following:'
             expr: '- (Optional String) The rule body. Data quality and transformation rules use CEL language expressions, data migration rules use JSONata expressions. Defaults to "".'
             id: '- (Required String) The ID of the Schema Registry cluster, for example, lsrc-abc123.'
             key: '- (Required String) The Schema Registry API Key.'
             kind: '- (Required String) The kind of the rule. Accepted values are CONDITION and TRANSFORM. CONDITION - validate the value of a field, TRANSFORM - transform the value of a field. Data quality rules use CONDITION kind, data transformation, encryption and migration rules use TRANSFORM kind.'
+            migration_rules: '- (Optional Block) supports the following:'
             mode: '- (Required String) The mode of the rule. Accepted values are UPGRADE, DOWNGRADE, UPDOWN, WRITE, READ, and WRITEREAD.'
             name: '- (Required String) The name of the subject, representing the subject under which the referenced schema is registered.'
             on_failure: '- (Optional String) An optional action to execute if the rule fails, otherwise the built-in action type ERROR is used. For UPDOWN and WRITEREAD rules, one can specify two actions separated by commas, as mentioned above. Defaults to ERROR,ERROR.'
             on_success: '- (Optional String) An optional action to execute if the rule succeeds, otherwise the built-in action type NONE is used. For UPDOWN and WRITEREAD rules, one can specify two actions separated by commas, such as NONE,ERROR for a WRITEREAD rule. In this case NONE applies to WRITE and ERROR applies to READ. Defaults to NONE,NONE.'
             params: '- (Optional Configuration Block) A set of static parameters for the rule, which is optional. These are key-value pairs that are passed to the rule.'
             properties: '- (Optional Map) The custom properties to set:'
-            rest_endpoint: '- (Optional String) The REST endpoint of the Schema Registry cluster, for example, https://psrc-00000.us-central1.gcp.confluent.cloud:443).'
+            rest_endpoint: '- (Optional String) The REST endpoint of the Schema Registry cluster. For example, for public networking: https://psrc-00000.us-central1.gcp.confluent.cloud. In the case of private networking, the endpoint might look like https://lsrc-abc123.pr1jy6.us-east-2.aws.confluent.cloud. You can construct it using either:'
             schema_identifier: '- (Required Integer) The globally unique ID of the Schema, for example, 100003. If the same schema is registered under a different subject, the same identifier will be returned. However, the version of the schema may be different under different subjects.'
             schema_registry_cluster: '- (Optional Configuration Block) supports the following:'
             secret: '- (Required String, Sensitive) The Schema Registry API Secret.'
             sensitive: '- (Optional List of Strings) A list of metadata properties to be encrypted.'
             subject_name: '- (Required String) The name for the reference. (For Avro Schema, the reference name is the fully qualified schema name, for JSON Schema it is a URL, and for Protobuf Schema, it is the name of another Protobuf file.)'
             tags: '- (Optional List of Blocks) supports the following:'
-            type: '- (Required String) The type of rule, which invokes a specific rule executor that that will run the rule. Google Common Expression Language (CEL) is used for data quality and transformation rules, Confluent ENCRYPT is used for data encryption rules, and JSONata is used for migration rules.'
+            type: '- (Required String) The type of rule, which invokes a specific rule executor that will run the rule. Google Common Expression Language (CEL) is used for data quality and transformation rules, Confluent ENCRYPT is used for data encryption rules, and JSONata is used for migration rules.'
             value: '- (Required String) The setting value.'
             version: '- (Required Integer) The version, representing the exact version of the schema under the registered subject.'
         importStatements:
@@ -4089,6 +5527,31 @@ resources:
                 }
               references:
                 destination_schema_registry_cluster.rest_endpoint: data.confluent_schema_registry_cluster.destination.rest_endpoint
+            - name: main
+              manifest: |-
+                {
+                  "destination_schema_registry_cluster": [
+                    {
+                      "id": "${data.confluent_schema_registry_cluster.destination.id}",
+                      "rest_endpoint": "${data.confluent_schema_registry_cluster.destination.rest_endpoint}"
+                    }
+                  ],
+                  "name": "test-exporter",
+                  "rest_endpoint": "${data.confluent_schema_registry_cluster.essentials.rest_endpoint}",
+                  "schema_registry_cluster": [
+                    {
+                      "id": "${data.confluent_schema_registry_cluster.essentials.id}"
+                    }
+                  ],
+                  "subjects": [
+                    "foo"
+                  ]
+                }
+              references:
+                destination_schema_registry_cluster.id: data.confluent_schema_registry_cluster.destination.id
+                destination_schema_registry_cluster.rest_endpoint: data.confluent_schema_registry_cluster.destination.rest_endpoint
+                rest_endpoint: data.confluent_schema_registry_cluster.essentials.rest_endpoint
+                schema_registry_cluster.id: data.confluent_schema_registry_cluster.essentials.id
         argumentDocs:
             config: '- (Optional Map) Block for custom nonsensitive configuration properties:'
             context: '- (Optional String) Customized context of the exporter if context_type is set to CUSTOM.'
@@ -4152,12 +5615,15 @@ resources:
                     {
                       "prevent_destroy": true
                     }
-                  ]
+                  ],
+                  "normalize": true
                 }
         argumentDocs:
             credentials: '(Optional Configuration Block) supports the following:'
             credentials.compatibility_group: '- (Optional String) The global Schema Registry compatibility group.'
             credentials.compatibility_level: '- (Optional String) The global Schema Registry compatibility level. Accepted values are: BACKWARD, BACKWARD_TRANSITIVE, FORWARD, FORWARD_TRANSITIVE, FULL, FULL_TRANSITIVE, and NONE. See the Compatibility Types for more details.'
+            credentials.compatibility_policy: '- (Optional String) The global Schema Registry compatibility policy. Accepted values are: LENIENT, LOGICAL, and STRICT.'
+            credentials.normalize: '- (Optional Boolean) Whether schemas are automatically normalized when registered or passed during lookups.'
             id: '- (Required String) The ID of the Schema Registry cluster, for example, lsrc-abc123.'
             key: '- (Required String) The Schema Registry API Key.'
             rest_endpoint: '- (Optional String) The REST endpoint of the Schema Registry cluster, for example, https://psrc-00000.us-central1.gcp.confluent.cloud:443).'
@@ -4211,6 +5677,7 @@ resources:
                 }
         argumentDocs:
             credentials: '(Optional Configuration Block) supports the following:'
+            credentials.force: '- (Optional Boolean) An optional flag to force a mode change even if the Schema Registry has existing schemas. This can be useful in disaster recovery (DR) scenarios using Schema Linking. Defaults to false, which does not allow a mode change to IMPORT if Schema Registry has registered schemas. Must be unset when using terraform import.'
             credentials.mode: '- (Optional String) The global Schema Registry mode. Accepted values are: READWRITE, READONLY, READONLY_OVERRIDE, and IMPORT.'
             id: '- (Required String) The ID of the Schema Registry cluster, for example, lsrc-abc123.'
             key: '- (Required String) The Schema Registry API Key.'
@@ -4374,15 +5841,27 @@ resources:
                 }
         argumentDocs:
             api_version: '- (Required String) An API Version of the schema version of the Service Account, for example, iam/v2.'
+            assigned_resource_owner: '- (Optional String) The resource_id of the principal who will be assigned resource owner on the created service account. Principal can be group-mapping (group-xxx), user (u-xxx), service-account (sa-xxx) or identity-pool (pool-xxx).'
             description: '- (Optional String) A free-form description of the Service Account.'
-            display_name: '- (Required String) A human-readable name for the Service Account.'
+            display_name: '- (Required String) A human-readable name for the Service Account. Must be 64 characters or fewer.'
             id: '- (Required String) The ID of the Service Account (e.g., sa-abc123).'
             kind: '- (Required String) A kind of the Service Account, for example, ServiceAccount.'
         importStatements:
             - |-
               $ export CONFLUENT_CLOUD_API_KEY="<cloud_api_key>"
               $ export CONFLUENT_CLOUD_API_SECRET="<cloud_api_secret>"
+              # Only if your configuration sets assigned_resource_owner:
+              $ export IMPORT_SERVICE_ACCOUNT_ASSIGNED_RESOURCE_OWNER="<assigned_resource_owner>"
               $ terraform import confluent_service_account.my_sa sa-abc123
+            - |-
+              # 1. Add assigned_resource_owner to the Service Account's configuration.
+              # 2. Remove the Service Account from Terraform state. This does not delete it.
+              $ terraform state rm confluent_service_account.my_sa
+              # 3. With the credentials above still exported, import it again with the variable set to the configured value.
+              $ export IMPORT_SERVICE_ACCOUNT_ASSIGNED_RESOURCE_OWNER="<assigned_resource_owner>"
+              $ terraform import confluent_service_account.my_sa sa-abc123
+              # 4. Confirm that the plan shows no changes.
+              $ terraform plan
     confluent_subject_config:
         subCategory: ""
         name: confluent_subject_config
@@ -4404,17 +5883,18 @@ resources:
                       "prevent_destroy": true
                     }
                   ],
+                  "normalize": true,
                   "rest_endpoint": "${data.confluent_schema_registry_cluster.essentials.rest_endpoint}",
                   "schema_registry_cluster": [
                     {
-                      "id": "${confluent_schema_registry_region.essentials.id}"
+                      "id": "${data.confluent_schema_registry_cluster.essentials.id}"
                     }
                   ],
                   "subject_name": "proto-purchase-value"
                 }
               references:
                 rest_endpoint: data.confluent_schema_registry_cluster.essentials.rest_endpoint
-                schema_registry_cluster.id: confluent_schema_registry_region.essentials.id
+                schema_registry_cluster.id: data.confluent_schema_registry_cluster.essentials.id
             - name: example
               manifest: |-
                 {
@@ -4425,12 +5905,33 @@ resources:
                       "prevent_destroy": true
                     }
                   ],
+                  "normalize": true,
                   "subject_name": "proto-purchase-value"
                 }
+            - name: orders_alias
+              manifest: |-
+                {
+                  "alias": "orders-long-subject-name-value",
+                  "depends_on": [
+                    "${confluent_schema.original}"
+                  ],
+                  "subject_name": "orders-value"
+                }
+              dependencies:
+                confluent_schema.original: |-
+                    {
+                      "format": "AVRO",
+                      "schema": "${file(\"./schemas/avro/orders.avsc\")}",
+                      "subject_name": "orders-long-subject-name-value"
+                    }
         argumentDocs:
             credentials: '(Optional Configuration Block) supports the following:'
+            credentials.alias: '- (Optional String) The subject name that this subject is an alias for. Any reference to this subject will be replaced by the alias. See Subject Aliases for more details.'
+            credentials.alias_for_deks: '- (Optional String) The subject name that this subject is an alias for, but only in the context of DEK Registry calls.'
             credentials.compatibility_group: '- (Optional String) The Compatibility Group of the specified subject.'
             credentials.compatibility_level: '- (Optional String) The Compatibility Level of the specified subject. Accepted values are: BACKWARD, BACKWARD_TRANSITIVE, FORWARD, FORWARD_TRANSITIVE, FULL, FULL_TRANSITIVE, and NONE. See the Compatibility Types for more details.'
+            credentials.compatibility_policy: '- (Optional String) The Compatibility Policy of the specified subject. Accepted values are: LENIENT, LOGICAL, and STRICT.'
+            credentials.normalize: '- (Optional Boolean) Whether schemas are automatically normalized when registered or passed during lookups.'
             credentials.subject_name: '- (Required String) The name of the subject (in other words, the namespace), representing the subject under which the schema will be registered, for example, test-subject.'
             id: '- (Required String) The ID of the Schema Registry cluster, for example, lsrc-abc123.'
             key: '- (Required String) The Schema Registry API Key.'
@@ -4487,6 +5988,7 @@ resources:
                 }
         argumentDocs:
             credentials: '(Optional Configuration Block) supports the following:'
+            credentials.force: '- (Optional Boolean) An optional flag to force a mode change even if the Schema Registry has existing schemas. This can be useful in disaster recovery (DR) scenarios using Schema Linking. Defaults to false, which does not allow a mode change to IMPORT if Schema Registry has registered schemas. Must be unset when importing.'
             credentials.mode: '- (Optional String) The mode of the specified subject. Accepted values are: READWRITE, READONLY, READONLY_OVERRIDE, and IMPORT.'
             credentials.subject_name: '- (Required String) The name of the subject (in other words, the namespace), representing the subject under which the schema will be registered, for example, test-subject.'
             id: '- (Required String) The ID of the Schema Registry cluster, for example, lsrc-abc123.'
@@ -4500,6 +6002,98 @@ resources:
               $ export IMPORT_SCHEMA_REGISTRY_API_SECRET="<schema_registry_api_secret>"
               $ export IMPORT_SCHEMA_REGISTRY_REST_ENDPOINT="<schema_registry_rest_endpoint>"
               $ terraform import confluent_subject_mode.example lsrc-abc123/test-subject
+    confluent_switchover_endpoint:
+        subCategory: ""
+        name: confluent_switchover_endpoint
+        title: confluent_switchover_endpoint Resource - terraform-provider-confluent
+        examples:
+            - name: example
+              manifest: |-
+                {
+                  "display_name": "prod-kafka-dr-endpoint",
+                  "endpoints": [
+                    {
+                      "endpoint_filter": [
+                        {
+                          "network_crn": "crn://confluent.cloud/organization=org-abc/environment=env-abc123/network=n-west01",
+                          "type": "private"
+                        }
+                      ],
+                      "name": "west-platt"
+                    },
+                    {
+                      "endpoint_filter": [
+                        {
+                          "network_crn": "crn://confluent.cloud/organization=org-abc/environment=env-def456/network=n-east01",
+                          "type": "private"
+                        }
+                      ],
+                      "name": "east-platt"
+                    }
+                  ],
+                  "parent_resource_crn": "crn://confluent.cloud/organization=org-abc/environment=env-abc123/switchover-pair=sw-abc123"
+                }
+        argumentDocs:
+            access_point_crn: '- (Optional String) The CRN of the network access point, for access-point (PNI) endpoints.'
+            cloud: '- (Required String) The cloud provider this endpoint resolves to.'
+            connection_type: '- (Required String) The connection type this endpoint resolves to.'
+            display_name: '- (Required String) A human-readable name for the switchover endpoint.'
+            endpoint_filter: '(Required Configuration Block) Filter criteria that identify a network endpoint for this side of the pair. Supports the following:'
+            endpoints: '(Required Configuration Block) The endpoint definitions, one per side (for example, west/east). Must contain exactly 2 entries. Each block supports the following:'
+            hostname: '- (Required String) The resolved hostname for this endpoint.'
+            id: '- (Required String) The ID of the switchover endpoint, for example, se-abc123.'
+            name: '- (Required String) A logical name for this endpoint side (for example, west-platt), unique within the resource.'
+            network_crn: '- (Optional String) The CRN of the network, for network-based private endpoints.'
+            parent_resource_crn: '- (Required String) The CRN of the switchover pair this endpoint is bound to, for example, crn://confluent.cloud/organization=org-abc/environment=env-abc123/switchover-pair=sw-abc123. The CRN carries the pair''s environment.'
+            phase: '- (Required String) The lifecycle phase of the switchover endpoint.'
+            region: '- (Required String) The cloud region this endpoint resolves to.'
+            target: '- (Required String) Read-only. The name of the endpoint that is currently active. The Switchover service derives it from the pair''s active member at create time and moves it on every failover; it cannot be set (the API marks it readOnly).'
+            type: '- (Required String) Whether the endpoint is private or public.'
+        importStatements:
+            - |-
+              $ export CONFLUENT_CLOUD_API_KEY="<cloud_api_key>"
+              $ export CONFLUENT_CLOUD_API_SECRET="<cloud_api_secret>"
+              $ terraform import confluent_switchover_endpoint.example crn://confluent.cloud/organization=org-abc/environment=env-abc123/switchover-pair=sw-abc123/se-abc123
+    confluent_switchover_pair:
+        subCategory: ""
+        name: confluent_switchover_pair
+        title: confluent_switchover_pair Resource - terraform-provider-confluent
+        examples:
+            - name: example
+              manifest: |-
+                {
+                  "active_member": "west",
+                  "display_name": "prod-kafka-dr",
+                  "environment_crn": "crn://confluent.cloud/organization=org-abc/environment=env-abc123",
+                  "members": [
+                    {
+                      "member_crn": "crn://confluent.cloud/organization=org-abc/environment=env-abc123/cloud-cluster=lkc-west01",
+                      "name": "west"
+                    },
+                    {
+                      "member_crn": "crn://confluent.cloud/organization=org-abc/environment=env-def456/cloud-cluster=lkc-east01",
+                      "name": "east"
+                    }
+                  ]
+                }
+        argumentDocs:
+            active_member: '- (Required String) The name of the member that is active when the pair is created; must match one of the members[].name values. After creation the Switchover service owns this value: it is read back from the API and always reflects the currently active member, and changing it in the configuration has no effect (no plan is produced). To change which member is active, trigger a failover through the Switchover API''s :failover operation (for example with the Confluent CLI).'
+            cloud: '- (Required String) The cloud provider of the member''s cluster.'
+            display_name: '- (Required String) A human-readable name for the switchover pair.'
+            environment_crn: '- (Required String) The CRN of the environment that owns this switchover pair, for example, crn://confluent.cloud/organization=org-abc/environment=env-abc123.'
+            failover_type: '- (Required String) The failover semantics most recently applied to this pair (PLANNED, UNPLANNED, or RESTORE). Empty until a failover has been triggered.'
+            first_active: '- (Required String) The name of the member that was active when the pair was first created. Compare with active_member to tell whether the pair is currently failed over.'
+            id: '- (Required String) The ID of the switchover pair, for example, sw-abc123.'
+            member_crn: '- (Required String) The CRN of the cluster this member represents, for example, crn://confluent.cloud/organization=org-abc/environment=env-abc123/cloud-cluster=lkc-west01. The CRN carries the member''s own environment, so the two members may live in different environments.'
+            members: '(Required Configuration Block) The two clusters participating in this switchover pair. Must contain exactly 2 members. Each block supports the following:'
+            name: '- (Required String) A logical name for this member (for example, west or east), unique within the pair.'
+            phase: '- (Required String) The lifecycle phase of the switchover pair, for example, PROVISIONING, READY_TO_FAILOVER, UPDATING, READY_TO_RESTORE, FAILED, or DEPROVISIONING.'
+            region: '- (Required String) The cloud region of the member''s cluster.'
+        importStatements:
+            - |-
+              $ export CONFLUENT_CLOUD_API_KEY="<cloud_api_key>"
+              $ export CONFLUENT_CLOUD_API_SECRET="<cloud_api_secret>"
+              $ terraform import confluent_switchover_pair.example crn://confluent.cloud/organization=org-abc/environment=env-abc123/sw-abc123
     confluent_tableflow_topic:
         subCategory: ""
         name: confluent_tableflow_topic
@@ -4575,25 +6169,118 @@ resources:
                 display_name: data.confluent_kafka_topic.orders.topic_name
                 environment.id: data.confluent_environment.staging.id
                 kafka_cluster.id: data.confluent_kafka_cluster.staging.id
+            - name: example
+              manifest: |-
+                {
+                  "azure_data_lake_storage_gen_2": [
+                    {
+                      "container_name": "Container1",
+                      "provider_integration_id": "cspi-stgce89r7",
+                      "storage_account_name": "Account1"
+                    }
+                  ],
+                  "credentials": [
+                    {
+                      "key": "${confluent_api_key.env-admin-tableflow-api-key.id}",
+                      "secret": "${confluent_api_key.env-admin-tableflow-api-key.secret}"
+                    }
+                  ],
+                  "display_name": "${data.confluent_kafka_topic.orders.topic_name}",
+                  "environment": [
+                    {
+                      "id": "${data.confluent_environment.staging.id}"
+                    }
+                  ],
+                  "kafka_cluster": [
+                    {
+                      "id": "${data.confluent_kafka_cluster.staging.id}"
+                    }
+                  ],
+                  "lifecycle": [
+                    {
+                      "prevent_destroy": true
+                    }
+                  ],
+                  "table_formats": [
+                    "DELTA"
+                  ]
+                }
+              references:
+                credentials.key: confluent_api_key.env-admin-tableflow-api-key.id
+                credentials.secret: confluent_api_key.env-admin-tableflow-api-key.secret
+                display_name: data.confluent_kafka_topic.orders.topic_name
+                environment.id: data.confluent_environment.staging.id
+                kafka_cluster.id: data.confluent_kafka_cluster.staging.id
+            - name: example
+              manifest: |-
+                {
+                  "credentials": [
+                    {
+                      "key": "${confluent_api_key.env-admin-tableflow-api-key.id}",
+                      "secret": "${confluent_api_key.env-admin-tableflow-api-key.secret}"
+                    }
+                  ],
+                  "display_name": "${data.confluent_kafka_topic.orders.topic_name}",
+                  "environment": [
+                    {
+                      "id": "${data.confluent_environment.staging.id}"
+                    }
+                  ],
+                  "google_cloud_storage": [
+                    {
+                      "bucket_name": "bucket_1",
+                      "provider_integration_id": "${data.confluent_provider_integration.main.id}"
+                    }
+                  ],
+                  "kafka_cluster": [
+                    {
+                      "id": "${data.confluent_kafka_cluster.staging.id}"
+                    }
+                  ],
+                  "lifecycle": [
+                    {
+                      "prevent_destroy": true
+                    }
+                  ]
+                }
+              references:
+                credentials.key: confluent_api_key.env-admin-tableflow-api-key.id
+                credentials.secret: confluent_api_key.env-admin-tableflow-api-key.secret
+                display_name: data.confluent_kafka_topic.orders.topic_name
+                environment.id: data.confluent_environment.staging.id
+                google_cloud_storage.provider_integration_id: data.confluent_provider_integration.main.id
+                kafka_cluster.id: data.confluent_kafka_cluster.staging.id
         argumentDocs:
+            azure_data_lake_storage_gen_2: '(Optional Configuration Block) supports the following:'
             bucket_name: '- (Required String) The bucket name.'
             bucket_region: '- (Required String) The bucket region.'
             byob_aws: '(Optional Configuration Block) supports the following (See Quick Start with Custom Storage for more details):'
-            credentials: '(Optional Configuration Block) supports the following:'
+            container_name: '- (Required String) The container name.'
+            credentials: '(Optional Configuration Block, ignored when provider-level Tableflow API key is set. See note below) supports the following:'
+            data_retention_ms: '- (Optional String) The maximum age, in milliseconds, of data to retain in the table for the Tableflow-enabled topic. The minimum allowed value is 2592000000 milliseconds (equivalent to 30 days).'
             display_name: '- (Required String) The name of the Kafka topic for which Tableflow is enabled.'
             enable_compaction: '- (Optional Boolean) This flag determines whether to enable compaction for the Tableflow enabled topic.'
             enable_partitioning: '- (Optional Boolean) This flag determines whether to enable partitioning for the Tableflow enabled topic.'
             environment: '(Required Configuration Block) supports the following:'
+            error_handling: '(Optional Configuration Block) supports the following:'
+            google_cloud_storage: '(Optional Configuration Block) supports the following:'
             id: '- (Required String) The ID of the Environment, for example, env-abc123.'
             kafka_cluster: '(Required Configuration Block) supports the following:'
             key: '- (Required String) The Tableflow API Key.'
+            log_target: '- (Optional String) The topic to which the bad records will be logged for error handling mode LOG. Creates the topic if it doesn''t already exist. The default topic is "error_log" if error handling mode is LOG, and empty otherwise.'
             managed_storage: (Optional Configuration Block) The configuration of the Confluent managed storage. See Quick Start with Managed Storage for more details.
+            metadata_column_naming_scheme: '- (Optional String) The naming scheme for the Tableflow-enabled topic''s internal metadata columns in the materialized table. Accepted values are DEFAULT, PORTABLE. For DEFAULT, the metadata columns keep their $$-prefixed names. For PORTABLE, the metadata columns use cflt_metadata_-prefixed names that are queryable by engines such as Google BigQuery. If not set, new Google Cloud topics default to PORTABLE and topics on other clouds default to DEFAULT.'
+            mode: '- (Optional String) The error handling mode. For SUSPEND, the materialization of the topic is suspended in case of record failures. For SKIP, bad records are skipped and the materialization continues with the next record. For LOG, bad records are logged to a dead-letter queue (DLQ) topic and the materialization continues with the next record. The default mode is SUSPEND.'
             provider_integration_id: '- (Required String) The provider integration id.'
-            record_failure_strategy: '- (Optional String) The strategy to handle record failures in the Tableflow enabled topic during materialization. Accepted values are SKIP, SUSPEND. For SKIP, we skip the bad records and move to the next record. For SUSPEND, we suspend the materialization of the topic.'
+            record_failure_strategy: '- (Optional String, Deprecated) The strategy to handle record failures in the Tableflow enabled topic during materialization. Accepted values are SKIP, SUSPEND. For SKIP, we skip the bad records and move to the next record. For SUSPEND, we suspend the materialization of the topic.'
             retention_ms: '- (Optional String) The max age of snapshots (Iceberg) or versions (Delta) (snapshot/version expiration) to keep on the table in milliseconds for the Tableflow enabled topic.'
             secret: '- (Required String, Sensitive) The Tableflow API Secret.'
+            storage_account_name: '- (Required String) The storage account name.'
+            storage_region: '- (Required String) The storage region.'
             suspended: '- (Optional Boolean) Indicates whether the Tableflow should be suspended.'
             table_formats: '- (Optional List) The supported table formats for the Tableflow-enabled topic. Accepted values are DELTA, ICEBERG.'
+            table_path: '- (Optional String) The current storage path where the data and metadata is stored for this table.'
+            write_mode: '- (Optional String) Indicates the write mode of the Tableflow topic.'
         importStatements:
             - |-
               # Option #1: Manage multiple Tableflow Topics in the same Terraform workspace
@@ -4708,6 +6395,7 @@ resources:
                 }
         argumentDocs:
             credentials: '(Optional Configuration Block) supports the following:'
+            disable_wait_for_ready: '- (Optional Boolean) An optional flag to disable wait-for-readiness on create. Must be unset when importing. Defaults to false.'
             entity_name: '- (Required String) The qualified name of the entity, for example, ${data.confluent_schema_registry_cluster.essentials.id}:.:${confluent_schema.purchase.schema_identifier}, ${data.confluent_schema_registry_cluster.essentials.id}:${confluent_kafka_cluster.basic.id}:${confluent_kafka_topic.purchase.topic_name}. Refer to the Examples of qualified names to see the full list of supported values for the entity_name attribute.'
             entity_type: '- (Required String) The entity type, for example, sr_schema. Refer to the Entity types to learn more about entity types.'
             id: '- (Required String) The ID of the Schema Registry cluster, for example, lsrc-abc123.'

@@ -1,0 +1,18 @@
+apiVersion: confluent.m.crossplane.io/v1alpha1
+kind: Cluster
+metadata:
+  name: confluent-cloud-kafka-cluster-basic-uptest
+  namespace: team-a
+spec:
+  providerConfigRef:
+    kind: ProviderConfig
+    name: team-a
+  forProvider:
+    availability: SINGLE_ZONE
+    basic:
+      - {}
+    cloud: ${data.confluent_kafka_cluster_cloud}
+    displayName: confluent-cloud-kafka-cluster-basic-uptest-ns
+    environment:
+      - id: ${data.confluent_environment_id}
+    region: ${data.confluent_region}

@@ -1,0 +1,9 @@
+apiVersion: confluent.crossplane.io/v1alpha1
+kind: Environment
+metadata:
+  name: provider-confluent-test-environment
+spec:
+  forProvider:
+    displayName: provider-confluent-test-environment
+    streamGovernance:
+      - package: ESSENTIALS

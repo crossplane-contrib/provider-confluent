@@ -1,0 +1,23 @@
+# Cluster settings can only be changed on a Dedicated cluster. Deleting this
+# resource does not reset the settings: the Terraform provider leaves them as they are.
+apiVersion: confluent.crossplane.io/v1alpha1
+kind: ClusterConfig
+metadata:
+  name: provider-confluent-test-clusterconfig
+spec:
+  forProvider:
+    config:
+      auto.create.topics.enable: "true"
+      log.retention.ms: "604800123"
+    kafkaCluster:
+      - id: ${data.confluent_kafka_cluster_id}
+    restEndpoint: ${data.confluent_kafka_rest_endpoint}
+    credentials:
+      - keySecretRef:
+          name: ${data.confluent_kafka_api_key_secret}
+          namespace: crossplane-system
+          key: api_key_id
+        secretSecretRef:
+          name: ${data.confluent_kafka_api_key_secret}
+          namespace: crossplane-system
+          key: api_key_secret

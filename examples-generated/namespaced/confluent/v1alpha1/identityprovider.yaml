@@ -1,0 +1,15 @@
+apiVersion: confluent.m.crossplane.io/v1alpha1
+kind: IdentityProvider
+metadata:
+  annotations:
+    meta.upbound.io/example-id: confluent/v1alpha1/identityprovider
+  labels:
+    testing.upbound.io/example-name: azure
+  name: azure
+  namespace: crossplane-system
+spec:
+  forProvider:
+    description: My description
+    displayName: 'My OIDC Provider: Azure AD'
+    issuer: https://login.microsoftonline.com/{tenant_id}/v2.0
+    jwksUri: https://login.microsoftonline.com/common/discovery/v2.0/keys

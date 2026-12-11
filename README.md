@@ -77,16 +77,51 @@ You can see the API reference [here](https://doc.crds.dev/github.com/crossplane-
 
 ### Compatibility
 
-The package requires Crossplane v1.14.0 or later (`spec.crossplane.version` in
-[`package/crossplane.yaml`](package/crossplane.yaml)), which matches the
-`crossplane-runtime` version the provider is built with. The package was
-installed and reported healthy on Crossplane v1.14.9, v1.20.14 and v2.4.3. That
-check covers installation and start-up only; it does not exercise the managed
-resources against Confluent Cloud.
+The package requires Crossplane v2.0.0 or later (`spec.crossplane.version` in
+[`package/crossplane.yaml`](package/crossplane.yaml)). It was installed and
+reported healthy on Crossplane v2.4.3, and Blocks 1 and 2 of the test campaign
+(see [`hack/campaign`](hack/campaign)) ran against a Confluent Cloud trial
+account with this version.
 
-The provider uses cluster-scoped managed resources. The namespaced managed
-resources introduced with Crossplane v2 are not supported yet
-([#43](https://github.com/crossplane-contrib/provider-confluent/issues/43)).
+The provider serves both scopes of managed resources. Cluster-scoped resources
+live in the API group `confluent.crossplane.io`, namespaced resources in
+`confluent.m.crossplane.io`. The Terraform provider runs inside the provider
+process, so the package needs no Terraform CLI.
+
+### Restarts and interrupted creates
+
+The provider drains running operations on `SIGTERM` (`--drain-timeout`, default
+25s; keep the pod's `terminationGracePeriodSeconds` larger, Crossplane's default
+is 30s). If the process dies in the middle of a create anyway, the next
+reconcile recovers the resource instead of creating it twice:
+
+| Resource | Recovery |
+|---|---|
+| Environment, service account, Kafka cluster | adopted by name, if created after the attempt started and unique |
+| Identity provider | adopted by name and JWKS URI, if exactly one matches (Confluent reuses the ID and creation time of an earlier provider with the same JWKS URI, so the creation time cannot be used) |
+| Identity pool, certificate pool | adopted by name, if created after the attempt started and the only one (pool names are not unique, so the same create twice would make two pools) |
+| Certificate authority | adopted by name (the API refuses the same certificate twice; the creation time is not used) |
+| Cloud API key | leftover key with the same name and owner is deleted, a new one is created (the secret of the lost key cannot be recovered) |
+| Role binding, Kafka ACL | nothing needed, the create is idempotent |
+| Kafka topic | **not adopted** |
+
+A topic has no creation time, so the provider cannot tell a topic of an
+interrupted create from one that existed before, and adopting it could take over
+someone else's data. If the topic resource stays `Synced=False` with
+`400 Bad Request: Topic with this name already exists` and an empty
+`crossplane.io/external-name` after a restart, check that the topic is yours and
+adopt it by hand:
+
+```shell
+kubectl annotate kafkatopic <name> crossplane.io/external-name=<cluster-id>/<topic-name>
+```
+
+If a resource stays on `cannot determine creation result - remove the
+crossplane.io/external-create-pending annotation if it is safe to proceed`, the
+process died in the short moment between Crossplane's two bookkeeping writes of a
+create. Look in Confluent first. If the resource is not there, remove the
+annotation and the next reconcile creates it. If it is there, set
+`crossplane.io/external-name` to its ID (and remove the annotation).
 
 ## Developing / Contributing
 

@@ -2,7 +2,7 @@ package confluent_role_binding
 
 import (
 	"github.com/crossplane-contrib/provider-confluent/config/common"
-	"github.com/crossplane/upjet/pkg/config"
+	"github.com/crossplane/upjet/v2/pkg/config"
 )
 
 // Configure configures individual resources by adding custom ResourceConfigurators.
@@ -15,8 +15,8 @@ func Configure(p *config.Provider) {
 
 		// Allows us to reference managedResource ID via spec.forProvider.principal.idSelector
 		r.References["principal"] = config.Reference{
-			Type:      "ServiceAccount",
-			Extractor: common.ExtractPrincipalIDFuncPath,
+			TerraformName: "confluent_service_account",
+			Extractor:     common.ExtractPrincipalIDFuncPath,
 		}
 	})
 }

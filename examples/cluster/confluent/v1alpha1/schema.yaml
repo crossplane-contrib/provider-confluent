@@ -1,0 +1,24 @@
+apiVersion: confluent.crossplane.io/v1alpha1
+kind: Schema
+metadata:
+  name: orders-value
+spec:
+  providerConfigRef:
+    name: default
+  forProvider:
+    subjectName: orders-value
+    format: AVRO
+    schema: |
+      {"type": "record", "name": "Order", "fields": [{"name": "id", "type": "string"}, {"name": "amount", "type": "double"}]}
+    schemaRegistryCluster:
+      - id: ${data.confluent_schema_registry_cluster_id}
+    restEndpoint: ${data.confluent_schema_registry_rest_endpoint}
+    credentials:
+      - keySecretRef:
+          name: ${data.confluent_schema_registry_api_key_secret}
+          namespace: crossplane-system
+          key: api_key_id
+        secretSecretRef:
+          name: ${data.confluent_schema_registry_api_key_secret}
+          namespace: crossplane-system
+          key: api_key_secret

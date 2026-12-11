@@ -1,7 +1,7 @@
 package confluent_kafka_cluster
 
 import (
-	"github.com/crossplane/upjet/pkg/config"
+	"github.com/crossplane/upjet/v2/pkg/config"
 )
 
 // Configure configures individual resources by adding custom ResourceConfigurators.
@@ -13,7 +13,7 @@ func Configure(p *config.Provider) {
 
 		// Allows us to reference environment by the metadata.name instead of the externally generated (random) name by Confluent.
 		r.References["environment.id"] = config.Reference{
-			Type: "github.com/crossplane-contrib/provider-confluent/apis/confluent/v1alpha1.Environment",
+			TerraformName: "confluent_environment",
 		}
 
 		// This is workaround for error related to terraform state containing spec.forProvider.network[0].id = "" and
